@@ -309,6 +309,18 @@ describe('Canvas token connection over HTTP', () => {
     expect(prisma.canvasConnection.updateMany.mock.calls[0][0].data.lastError).toContain('access token');
     expect(prisma.course.upsert).not.toHaveBeenCalled();
   });
+  it('records a failed save as an attempt so the background worker backs off (#193)', async () => {
+    await auth(request(app.getHttpServer()).post('/canvas/connect')).send({ baseUrl: origin, accessToken: token }).expect(201);
+    // The write fails inside the transaction, as when it runs past its timeout.
+    prisma.course.upsert.mockRejectedValue(new Error('Transaction already closed: timeout'));
+    const response = await auth(request(app.getHttpServer()).post('/canvas/sync')).expect(503);
+    expect(response.body.message).toContain('couldn’t save your Canvas data');
+    const [{ where, data }] = prisma.canvasConnection.updateMany.mock.calls.at(-1)!;
+    // Only the token that was read; a reconnect during the sync keeps its own state.
+    expect(where).toEqual({ userId: id, encryptedAccessToken: stored?.encryptedAccessToken });
+    expect(data).toEqual({ lastSyncAttemptAt: expect.any(Date), lastError: response.body.message });
+    expect(JSON.stringify(data)).not.toContain(token);
+  });
   it('validates input shape and disconnects', async () => {
     await auth(request(app.getHttpServer()).post('/canvas/connect')).send({ baseUrl: origin, accessToken: 'short' }).expect(400);
     await auth(request(app.getHttpServer()).post('/canvas/connect')).send({ baseUrl: origin, accessToken: token, userId: 'other' }).expect(400);

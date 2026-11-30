@@ -38,6 +38,8 @@ const failures: Record<CanvasFailure, string> = {
   unreachable: 'Canvas couldn’t be reached. Try again in a moment.',
   'invalid-response': 'Canvas returned data CampusFlow couldn’t read. Try again later.',
 };
+/** Canvas was read, but saving it failed (for example, the write timed out). */
+const saveFailure = 'CampusFlow couldn’t save your Canvas data. It will try again later, or tap Sync now.';
 const liveTimeoutMs = 25000;
 /**
  * Per-account limits on live Canvas work a student starts (connect and "Sync now").
@@ -200,13 +202,22 @@ export class CanvasService {
       if (kind === 'unauthorized') throw new ConflictException(failures[kind]);
       throw new ServiceUnavailableException(failures[kind]);
     }
-    const result = await this.prisma.$transaction(async tx => {
-      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext('canvas'), hashtext(${user.id}))::text`;
-      const current = await tx.canvasConnection.findUnique({ where: { userId: user.id } });
-      if (current?.encryptedAccessToken !== connection.encryptedAccessToken) return null;
-      return this.persist(tx, user.id, canvasSource, batch, startedAt,
-        window && batch.coursework?.planner && batch.calendar?.complete ? { from: window.from, through: window.through } : undefined);
-    }, { timeout: 30000, maxWait: 10000, isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
+    let result;
+    try {
+      result = await this.prisma.$transaction(async tx => {
+        await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext('canvas'), hashtext(${user.id}))::text`;
+        const current = await tx.canvasConnection.findUnique({ where: { userId: user.id } });
+        if (current?.encryptedAccessToken !== connection.encryptedAccessToken) return null;
+        return this.persist(tx, user.id, canvasSource, batch, startedAt,
+          window && batch.coursework?.planner && batch.calendar?.complete ? { from: window.from, through: window.through } : undefined);
+      }, { timeout: 30000, maxWait: 10000, isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
+    } catch {
+      // The rollback also undid the attempt. Record it, or the background worker
+      // would refetch this account from Canvas on every tick (#193).
+      await this.prisma.canvasConnection.updateMany({ where: { userId: user.id, encryptedAccessToken: connection.encryptedAccessToken },
+        data: { lastSyncAttemptAt: startedAt, lastError: saveFailure } });
+      throw new ServiceUnavailableException(saveFailure);
+    }
     if (!result) throw new ConflictException('Canvas was disconnected or reconnected during the sync. Sync again.');
     return { ...result, eventsUpdated: await this.importCalendar(user.id, batch) };
   }
