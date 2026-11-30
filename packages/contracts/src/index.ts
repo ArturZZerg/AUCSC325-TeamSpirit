@@ -20,6 +20,9 @@ export const scheduleSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('date'), date: dateSchema }),
   z.object({ kind: z.literal('instant'), at: instantSchema }),
 ]);
+// New explicit reminder intent needs a delivery instant. Read schemas retain
+// date-only legacy configuration so existing records and offline caches work.
+const explicitReminderInputSchema = z.object({ kind: z.literal('instant'), at: instantSchema });
 export const dueSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('date'), date: dateSchema }),
   z.object({ kind: z.literal('instant'), at: instantSchema }),
@@ -51,8 +54,8 @@ export const checklistLimit = 30;
 export const createChecklistItemSchema = z.object({ id: idSchema, title: z.string().trim().min(1, 'Enter a step.').max(240) }).strict();
 export const updateChecklistItemSchema = z.object({ title: z.string().trim().min(1, 'Enter a step.').max(240).optional(), done: z.boolean().optional() }).strict()
   .refine(value => value.title !== undefined || value.done !== undefined, 'Provide a step change.');
-export const personalTaskSchema = z.object({ id: idSchema, studyPlanId: idSchema.nullable().optional(), title: z.string().min(1).max(240), description: z.string().max(10_000).nullable(), priority: prioritySchema, category: categorySchema, due: dueSchema.nullable(), scheduled: scheduleSchema.nullable(), recurrence: recurrenceSchema.nullable(), reminder: scheduleSchema.nullable(), estimatedMinutes: z.number().int().positive().max(1440).nullable(), completedAt: instantSchema.nullable(), snoozedUntil: instantSchema.nullable(), mainGoalDate: dateSchema.nullable(), checklist: z.array(checklistItemSchema).max(checklistLimit).optional(), courseId: idSchema.nullable().optional(), createdAt: instantSchema, updatedAt: instantSchema });
-export const createPersonalTaskSchema = personalTaskSchema.pick({ title: true, description: true, priority: true, category: true, due: true, scheduled: true, recurrence: true, reminder: true, estimatedMinutes: true, courseId: true }).partial({ description: true, priority: true, category: true, due: true, scheduled: true, recurrence: true, reminder: true, estimatedMinutes: true, courseId: true });
+export const personalTaskSchema = z.object({ id: idSchema, studyPlanId: idSchema.nullable().optional(), title: z.string().trim().min(1).max(240), description: z.string().max(10_000).nullable(), priority: prioritySchema, category: categorySchema, due: dueSchema.nullable(), scheduled: scheduleSchema.nullable(), recurrence: recurrenceSchema.nullable(), reminder: scheduleSchema.nullable(), estimatedMinutes: z.number().int().positive().max(1440).nullable(), completedAt: instantSchema.nullable(), snoozedUntil: instantSchema.nullable(), mainGoalDate: dateSchema.nullable(), checklist: z.array(checklistItemSchema).max(checklistLimit).optional(), courseId: idSchema.nullable().optional(), createdAt: instantSchema, updatedAt: instantSchema });
+export const createPersonalTaskSchema = personalTaskSchema.pick({ title: true, description: true, priority: true, category: true, due: true, scheduled: true, recurrence: true, reminder: true, estimatedMinutes: true, courseId: true }).extend({ reminder: explicitReminderInputSchema.nullable() }).partial({ description: true, priority: true, category: true, due: true, scheduled: true, recurrence: true, reminder: true, estimatedMinutes: true, courseId: true });
 /** Initial steps and optional retry identity; checklist edits still use item endpoints. */
 export const createPersonalTaskRequestSchema = createPersonalTaskSchema.extend({
   checklist: z.array(createChecklistItemSchema).max(checklistLimit).optional(),
@@ -170,13 +173,13 @@ export const updateManualAcademicItemSchema = createManualAcademicItemSchema.par
 }).strict().refine(value => Object.values(value).some(field => field !== undefined), 'Provide at least one change');
 
 export const goalScheduleSchema = z.discriminatedUnion('kind', [z.object({ kind: z.literal('daily') }), z.object({ kind: z.literal('weekly'), weekdays: z.array(z.number().int().min(1).max(7)).min(1) }), z.object({ kind: z.literal('weeklyTarget'), target: z.number().int().positive().max(7) })]);
-export const goalSchema = z.object({ id: idSchema, title: z.string().min(1).max(240), category: categorySchema, schedule: goalScheduleSchema, timeZone: timeZoneSchema, reminder: scheduleSchema.nullable(), pausedAt: instantSchema.nullable(), snoozedUntil: instantSchema.nullable(), createdAt: instantSchema, updatedAt: instantSchema });
-export const createGoalSchema = goalSchema.pick({ title: true, category: true, schedule: true, timeZone: true, reminder: true }).partial({ category: true, reminder: true });
+export const goalSchema = z.object({ id: idSchema, title: z.string().trim().min(1).max(240), category: categorySchema, schedule: goalScheduleSchema, timeZone: timeZoneSchema, reminder: scheduleSchema.nullable(), pausedAt: instantSchema.nullable(), snoozedUntil: instantSchema.nullable(), createdAt: instantSchema, updatedAt: instantSchema });
+export const createGoalSchema = goalSchema.pick({ title: true, category: true, schedule: true, timeZone: true, reminder: true }).extend({ reminder: explicitReminderInputSchema.nullable() }).partial({ category: true, reminder: true });
 export const updateGoalSchema = createGoalSchema.partial();
 export const goalCompletionSchema = z.object({ id: idSchema, goalId: idSchema, occurrenceKey: dateSchema, state: z.enum(['completed', 'skipped']), completedAt: instantSchema.nullable(), createdAt: instantSchema });
 export const completeGoalSchema = z.object({ occurrenceKey: dateSchema, state: z.enum(['completed', 'skipped']) }).strict();
 export const pauseGoalSchema = z.object({ paused: z.boolean() }).strict();
-export const snoozeGoalSchema = z.object({ until: instantSchema, occurrenceKey: dateSchema.optional() });
+export const snoozeGoalSchema = z.object({ until: instantSchema }).strict();
 
 export const eventSchema = z.object({ id: idSchema, title: z.string().min(1), description: z.string().nullable(), category: z.string().nullable(), source: z.string().min(1), externalId: z.string().min(1), timing: z.discriminatedUnion('kind', [z.object({ kind: z.literal('timed'), startsAt: instantSchema, endsAt: instantSchema.nullable() }), z.object({ kind: z.literal('allDay'), startDate: dateSchema, endDateExclusive: dateSchema })]), location: z.string().nullable(), url: z.string().url().nullable() });
 export const savedEventSchema = z.object({ eventId: idSchema, includedInPlan: z.boolean(), reminder: scheduleSchema.nullable(), savedAt: instantSchema });
@@ -206,8 +209,15 @@ export type CampusSourceStatus = z.infer<typeof campusSourceSchema>;
 export const wellnessEntrySchema = z.object({ id: idSchema, date: dateSchema, mood: z.number().int().min(1).max(5).nullable(), energy: z.number().int().min(1).max(5).nullable(), stress: z.number().int().min(1).max(5).nullable(), note: z.string().max(2_000).nullable(), createdAt: instantSchema });
 export const createWellnessEntrySchema = wellnessEntrySchema.pick({ date: true, mood: true, energy: true, stress: true, note: true });
 export const localTimeSchema = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/, 'Expected HH:MM');
-export const notificationPreferencesSchema = z.object({ academicEnabled: z.boolean(), personalEnabled: z.boolean(), goalEnabled: z.boolean(), eventEnabled: z.boolean(), dailyOverviewEnabled: z.boolean(), quietHoursStart: localTimeSchema.nullable(), quietHoursEnd: localTimeSchema.nullable() });
-export const updateNotificationPreferencesSchema = notificationPreferencesSchema.partial();
+const notificationPreferencesFields = z.object({ academicEnabled: z.boolean(), personalEnabled: z.boolean(), goalEnabled: z.boolean(), eventEnabled: z.boolean(), dailyOverviewEnabled: z.boolean(), quietHoursStart: localTimeSchema.nullable(), quietHoursEnd: localTimeSchema.nullable() });
+const pairedQuietHours = (value: { quietHoursStart?: string | null; quietHoursEnd?: string | null }) =>
+  (value.quietHoursStart === undefined && value.quietHoursEnd === undefined)
+  || (value.quietHoursStart === null && value.quietHoursEnd === null)
+  || (typeof value.quietHoursStart === 'string' && typeof value.quietHoursEnd === 'string');
+const quietHoursPairError = { message: 'Provide both quiet-hours times, or clear both with null.', path: ['quietHoursEnd'] };
+export const notificationPreferencesSchema = notificationPreferencesFields.refine(pairedQuietHours, quietHoursPairError);
+/** Category-only patches remain independent; quiet hours are changed as a pair. */
+export const updateNotificationPreferencesSchema = notificationPreferencesFields.partial().refine(pairedQuietHours, quietHoursPairError);
 export const reminderSchema = z.object({ id: idSchema, targetKind: z.enum(['personalTask', 'goal', 'savedEvent', 'academicItem']), targetId: idSchema, occurrenceKey: dateSchema.nullable(), fireAt: instantSchema, enabled: z.boolean() });
 
 /** How this deployment can connect Canvas: a personal access token held by the API (ADR 019), development fixtures, or not at all. */
