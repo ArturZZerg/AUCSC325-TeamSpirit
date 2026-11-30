@@ -8,6 +8,7 @@ import { AppModule } from '../src/app.module';
 import { PrismaService } from '../src/prisma.service';
 import { ReminderService } from '../src/data';
 import { snapshotToDomainInput } from '../src/today';
+import { storedEventBounds } from '../src/integrations/events/event-query';
 
 const databaseSuite = process.env.DATABASE_URL ? describe : describe.skip;
 
@@ -172,7 +173,7 @@ databaseSuite('core planning correctness with PostgreSQL', () => {
 
   it('filters Today events, preserves visibility/order, and supplies complete scoped snapshots', async () => {
     const event = (externalId: string, timing: Prisma.InputJsonValue, sourceScope = 'public') => db.event.create({ data: {
-      source: marker, sourceScope, externalId, title: externalId, timing, sortAt: new Date('2026-03-08T00:00:00Z'),
+      source: marker, sourceScope, externalId, title: externalId, timing, ...storedEventBounds(timing as Parameters<typeof storedEventBounds>[0]),
     } });
     const ended = await event('ended', { kind: 'timed', startsAt: '2026-03-08T06:00:00Z', endsAt: '2026-03-08T07:00:00Z' });
     const tomorrow = await event('tomorrow', { kind: 'timed', startsAt: '2026-03-09T06:00:00Z', endsAt: null });
@@ -299,7 +300,7 @@ databaseSuite('core planning correctness with PostgreSQL', () => {
 
   it('uses the full historical 25-hour fall day in the API event response', async () => {
     const make = (externalId: string, startsAt: string) => db.event.create({ data: {
-      source: marker, externalId, title: externalId, sortAt: new Date(startsAt),
+      source: marker, externalId, title: externalId, ...storedEventBounds({ kind: 'timed', startsAt, endsAt: null }),
       timing: { kind: 'timed', startsAt, endsAt: null },
     } });
     const early = await make('fall-early', '2025-11-02T07:30:00Z');

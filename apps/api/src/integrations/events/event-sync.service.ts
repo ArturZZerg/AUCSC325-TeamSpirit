@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { PrismaService } from '../../prisma.service';
 import { coverageSchema, EventCoverage, EventProvider, importedEventSchema, inCoverage } from './event-provider';
+import { storedEventBounds } from './event-query';
 
 const userScope = z.string().refine(value => value.startsWith('user:') && z.string().uuid().safeParse(value.slice(5)).success);
 /** Canvas course calendars are imported as events private to the student who connected Canvas (ADR 025). */
@@ -62,8 +63,7 @@ export class EventSyncService {
           source_sourceScope_externalId: { ...source, externalId: event.externalId },
         } })) continue;
         upserted++;
-        const data = { ...event, timing: event.timing as Prisma.InputJsonValue,
-          sortAt: new Date(event.timing.kind === 'timed' ? event.timing.startsAt : `${event.timing.startDate}T00:00:00Z`) };
+        const data = { ...event, timing: event.timing as Prisma.InputJsonValue, ...storedEventBounds(event.timing) };
         await tx.event.upsert({ where: { source_sourceScope_externalId: { ...source, externalId: event.externalId } },
           create: { ...source, ...data }, update: data });
       }
