@@ -36,6 +36,8 @@ Account → Settings → Approved Integrations.
 - A background worker (single API replica) syncs token connections whose last
   attempt is over 30 minutes old, at most 20 per 5-minute pass. After a failure
   it retries that account only every 6 hours, so a revoked token is not hammered.
+  (2026-11-30, #193: a pass now takes up to 120 accounts and syncs four at a
+  time until its 5 minutes are used. A failed save also counts as a failure.)
 - A rejected Canvas token returns 409, never 401, so it can't end the CampusFlow
   session. `DELETE /canvas/connection` forgets the token; imported records stay.
 - Fixture records (`canvas:fixture`) and live records (`canvas`) never overwrite

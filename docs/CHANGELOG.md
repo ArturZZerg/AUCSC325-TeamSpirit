@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Canvas sync (#193): when Canvas was read but saving failed, the attempt is now
+  recorded, so the background sync stops refetching that account every 5
+  minutes, and a manual sync answers with a readable error instead of a server
+  error. Syncs write only new or changed coursework, which keeps large accounts
+  within the save time limit. The background sync handles four accounts at a
+  time, up to 120 per 5-minute pass, instead of 20 one after another.
+
 - Reminders (#249): the app schedules at most the 60 soonest device
   notifications. iOS silently dropped anything past 64, and some Android
   phones failed the whole update past about 500 alarms. Later reminders are

@@ -30,7 +30,11 @@ from it is marked inactive (issue #182): it and its coursework are kept, its
 reminders stop, and Today (online and offline) leaves its coursework out. A
 course listed again becomes active again; a partial listing changes nothing.
 `CanvasSyncWorker` re-syncs each connection about every 30 minutes (6 hours
-after a failure), so new assignments appear without a manual sync. See
+after a failure), so new assignments appear without a manual sync. Each
+5-minute pass takes up to 120 due accounts, most overdue first, and syncs four
+at a time until the pass's 5 minutes are used (#193). A sync that read Canvas
+but couldn't save counts as a failed attempt, so it isn't refetched every pass.
+Saving writes only coursework that is new or changed since the last sync. See
 [ADR 019](../adr/019-canvas-personal-access-tokens.md) for the safeguards.
 `GET /today` and `GET /snapshot` report Canvas as `stale` once the last
 successful sync is **90 minutes old**, allowing three normal sync intervals.
