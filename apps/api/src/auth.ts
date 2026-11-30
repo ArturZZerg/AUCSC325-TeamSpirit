@@ -5,15 +5,13 @@ import { loginRequestSchema, registerRequestSchema, timeZoneSchema, userSchema }
 import { z } from 'zod';
 import { AuthGuard, CurrentToken, CurrentUser, RequestUser, ZodPipe, toIso } from './common';
 import { PrismaService } from './prisma.service';
-import { hashPassword, verifyPassword } from './password';
+import { DUMMY_PASSWORD_HASH, hashPassword, verifyPassword } from './password';
 import { REGISTRATION_CONFIG, type RegistrationConfig } from './auth-config';
 import { EmailVerificationService } from './email-verification';
 import { AuthRateService } from './auth-rate';
 import { requestSource, type SourceRequest } from './request-source';
 
 const SESSION_MS = 30 * 24 * 60 * 60 * 1000;
-// Keep login timing independent of whether the requested email has an account.
-const DUMMY_PASSWORD_HASH = `scrypt:${Buffer.alloc(16).toString('base64')}:${Buffer.alloc(64).toString('base64')}`;
 const updateMeSchema = z.object({ displayName: z.string().min(1).max(100).optional(), timeZone: timeZoneSchema.optional() }).strict();
 
 @Injectable()
@@ -41,12 +39,19 @@ export class AuthService {
   async login(input: z.infer<typeof loginRequestSchema>, source = 'unknown') {
     const email = input.email.trim().toLowerCase();
     await this.rates.admitLogin(source, email);
+    const candidate = await this.prisma.user.findUnique({ where: { email }, select: { passwordHash: true } });
+    // scrypt runs outside the User lock (#195), against a dummy hash for unknown emails (#231).
+    const passwordValid = await verifyPassword(input.password, candidate?.passwordHash ?? DUMMY_PASSWORD_HASH);
+    if (!candidate || !passwordValid) {
+      this.rates.loginFailed(email);
+      throw new UnauthorizedException('Invalid email or password');
+    }
     const result = await this.prisma.$transaction(async tx => {
       // Reset/deletion take this same lock before changing credentials or sessions.
       const [user] = await tx.$queryRaw<{ id:string; email:string; displayName:string; timeZone:string; createdAt:Date; passwordHash:string; emailVerifiedAt:Date|null }[]>`
         SELECT "id", "email", "displayName", "timeZone", "createdAt", "passwordHash", "emailVerifiedAt" FROM "User" WHERE "email" = ${email} FOR UPDATE`;
-      const passwordValid = await verifyPassword(input.password, user?.passwordHash ?? DUMMY_PASSWORD_HASH);
-      if (!user || !passwordValid) return null;
+      // The hash checked before the lock must still be current, or a reset raced this login.
+      if (!user || user.passwordHash !== candidate.passwordHash) return null;
       if (this.registration.mode !== 'preview' && !user.emailVerifiedAt) {
         return { verificationRequired: true as const };
       }
