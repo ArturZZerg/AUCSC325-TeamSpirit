@@ -56,3 +56,30 @@ describe('recent goal days', () => {
     expect(goalRecentDays(target, [], '2026-10-14', '2026-10-01').every(row => row.status === 'rest')).toBe(true);
   });
 });
+
+describe('paused goals (#246)', () => {
+  it('shows unrecorded days from the pause on as paused, not missed', () => {
+    const days = goalRecentDays({ ...daily, pausedFrom: '2026-10-12' }, [...done('2026-10-10', '2026-10-11'), ...done('2026-10-13')], '2026-10-14', '2026-10-01');
+    expect(days.map(row => [row.date, row.status])).toEqual([
+      ['2026-10-08', 'missed'], ['2026-10-09', 'missed'], ['2026-10-10', 'done'], ['2026-10-11', 'done'],
+      ['2026-10-12', 'paused'], ['2026-10-13', 'done'], ['2026-10-14', 'paused'],
+    ]);
+  });
+
+  it('keeps the daily streak through the pause and still counts recorded days', () => {
+    const history = done('2026-10-07', '2026-10-08', '2026-10-09', '2026-10-10', '2026-10-11');
+    expect(goalStreak(daily, history, '2026-10-14', '2026-10-07')).toEqual({ unit: 'day', current: 0, best: 5 });
+    expect(goalStreak({ ...daily, pausedFrom: '2026-10-12' }, history, '2026-10-14', '2026-10-07')).toEqual({ unit: 'day', current: 5, best: 5 });
+    expect(goalStreak({ ...daily, pausedFrom: '2026-10-12' }, [...history, ...done('2026-10-13')], '2026-10-14', '2026-10-07').current).toBe(6);
+  });
+
+  it('treats unreached weekly-target weeks that overlap the pause as neutral', () => {
+    const target = { id, schedule: { kind: 'weeklyTarget' as const, target: 2 } };
+    // Weeks of Sep 28 and Oct 5 reached; paused Wed Oct 14, so the week of Oct 12 and Oct 19 are neutral.
+    const history = done('2026-09-29', '2026-09-30', '2026-10-06', '2026-10-08', '2026-10-12');
+    expect(goalStreak(target, history, '2026-10-27', '2026-09-28').current).toBe(0);
+    expect(goalStreak({ ...target, pausedFrom: '2026-10-14' }, history, '2026-10-27', '2026-09-28')).toEqual({ unit: 'week', current: 2, best: 2 });
+    // A week that missed the target before the pause still breaks the run.
+    expect(goalStreak({ ...target, pausedFrom: '2026-10-21' }, history, '2026-10-27', '2026-09-28').current).toBe(0);
+  });
+});

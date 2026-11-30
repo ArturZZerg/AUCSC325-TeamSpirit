@@ -54,3 +54,11 @@ it('does not invent weekly progress for daily goals', () => {
   jest.mocked(useGoals).mockReturnValue({ data: [{ ...goal, schedule: { kind: 'daily' } }], isLoading: false } as ReturnType<typeof useGoals>);
   render(<Wellness/>); expect(screen.queryByText(/This week:|Weekly progress|Weekly target/)).toBeNull();
 });
+it('shows paused days as paused and keeps the streak while a daily goal is paused (#246)', () => {
+  jest.mocked(useGoals).mockReturnValue({ data: [{ ...goal, schedule: { kind: 'daily' }, createdAt: '2025-03-01T20:00:00Z',
+    pausedAt: '2025-03-07T20:00:00Z' }], isLoading: false } as ReturnType<typeof useGoals>);
+  history(['2025-03-03', '2025-03-04', '2025-03-05', '2025-03-06']); render(<Wellness/>);
+  for (const day of ['Fri 2025-03-07', 'Sat 2025-03-08', 'Sun 2025-03-09']) expect(screen.getByLabelText(`${day}: paused`)).toBeOnTheScreen();
+  expect(screen.queryByLabelText(/: missed$/)).toBeNull();
+  expect(screen.getByLabelText('Current streak 4 days, best 4')).toBeOnTheScreen();
+});

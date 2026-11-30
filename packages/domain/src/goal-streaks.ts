@@ -3,7 +3,9 @@ import { Temporal } from '@js-temporal/polyfill';
 type DateOnly = string;
 type Schedule = { kind: 'daily' } | { kind: 'weekly'; weekdays: number[] } | { kind: 'weeklyTarget'; target: number };
 type CompletionRecord = { goalId: string; occurrenceKey: DateOnly; state: 'completed' | 'skipped' };
-export type GoalDayStatus = 'done' | 'skipped' | 'missed' | 'open' | 'rest' | 'before';
+export type GoalDayStatus = 'done' | 'skipped' | 'missed' | 'open' | 'rest' | 'before' | 'paused';
+/** `pausedFrom` is the goal-local date a currently paused goal was paused; unrecorded days from then on are neutral. */
+type StreakGoal = { id: string; schedule: Schedule; pausedFrom?: DateOnly };
 export type GoalStreak = { unit: 'day' | 'week'; current: number; best: number };
 
 /** History older than this is not walked; streaks are capped rather than unbounded. */
@@ -16,6 +18,7 @@ function index(goalId: string, history: readonly CompletionRecord[]) {
   for (const row of history) if (row.goalId === goalId) states.set(row.occurrenceKey, row.state);
   return states;
 }
+const pausedOn = (goal: StreakGoal, date: Temporal.PlainDate) => !!goal.pausedFrom && Temporal.PlainDate.compare(date, day(goal.pausedFrom)) >= 0;
 const scheduledOn = (schedule: Schedule, date: Temporal.PlainDate) =>
   schedule.kind === 'daily' || (schedule.kind === 'weekly' && schedule.weekdays.includes(date.dayOfWeek));
 /** Walk from goal creation, or an earlier recorded occurrence, bounded by the lookback. */
@@ -30,12 +33,13 @@ const startOf = (date: DateOnly, since: DateOnly | undefined, states: Map<DateOn
  * The current day is `open` until recorded; days before `since` are `before`;
  * weekly targets have no required day, so unrecorded days are `rest`, never `missed`.
  */
-export function goalRecentDays(goal: { id: string; schedule: Schedule }, history: readonly CompletionRecord[], date: DateOnly, since?: DateOnly, count = 7) {
+export function goalRecentDays(goal: StreakGoal, history: readonly CompletionRecord[], date: DateOnly, since?: DateOnly, count = 7) {
   const states = index(goal.id, history), today = day(date);
   return Array.from({ length: count }, (_, offset) => {
     const current = today.subtract({ days: count - 1 - offset }), key = current.toString(), state = states.get(key);
     const status: GoalDayStatus = since && Temporal.PlainDate.compare(current, day(since)) < 0 && !state ? 'before'
       : state === 'completed' ? 'done' : state === 'skipped' ? 'skipped'
+        : pausedOn(goal, current) ? 'paused'
         : goal.schedule.kind === 'weeklyTarget' || !scheduledOn(goal.schedule, current) ? 'rest'
           : key === date ? 'open' : 'missed';
     return { date: key, weekday: current.dayOfWeek, status };
@@ -47,26 +51,28 @@ export function goalRecentDays(goal: { id: string; schedule: Schedule }, history
  * they neither break nor extend a streak. Today's unrecorded occurrence never
  * breaks it. Weekly targets count consecutive weeks reaching the target.
  */
-export function goalStreak(goal: { id: string; schedule: Schedule }, history: readonly CompletionRecord[], date: DateOnly, since?: DateOnly): GoalStreak {
+export function goalStreak(goal: StreakGoal, history: readonly CompletionRecord[], date: DateOnly, since?: DateOnly): GoalStreak {
   const states = index(goal.id, history), end = day(date), start = startOf(date, since, states);
   if (goal.schedule.kind === 'weeklyTarget') {
-    const target = goal.schedule.target, weeks: boolean[] = [];
+    const target = goal.schedule.target, weeks: ('hit' | 'miss' | 'skip')[] = [];
     for (let week = monday(start); Temporal.PlainDate.compare(week, end) <= 0; week = week.add({ days: 7 })) {
       let completed = 0;
       for (let offset = 0; offset < 7; offset++) {
         const current = week.add({ days: offset });
         if (Temporal.PlainDate.compare(current, end) <= 0 && states.get(current.toString()) === 'completed') completed++;
       }
-      weeks.push(completed >= target);
+      // A week that overlaps the current pause is neutral unless it still reached the target.
+      weeks.push(completed >= target ? 'hit' : pausedOn(goal, week.add({ days: 6 })) ? 'skip' : 'miss');
     }
     // The current week is still in progress: reaching it counts, not reaching it yet doesn't break.
-    const inProgress = weeks.pop() ?? false;
-    return { unit: 'week', ...runs([...weeks.map(reached => reached ? 'hit' as const : 'miss' as const), inProgress ? 'hit' : 'skip']) };
+    const inProgress = weeks.pop() ?? 'skip';
+    return { unit: 'week', ...runs([...weeks, inProgress === 'hit' ? 'hit' : 'skip']) };
   }
   const marks: ('hit' | 'miss' | 'skip')[] = [];
   for (let current = start; Temporal.PlainDate.compare(current, end) <= 0; current = current.add({ days: 1 })) {
     if (!scheduledOn(goal.schedule, current)) continue;
     const state = states.get(current.toString());
+    if (!state && pausedOn(goal, current)) continue;
     marks.push(state === 'completed' ? 'hit' : state === 'skipped' || current.equals(end) ? 'skip' : 'miss');
   }
   return { unit: 'day', ...runs(marks) };
