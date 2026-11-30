@@ -1,7 +1,7 @@
-import { Body, ConflictException, Controller, ForbiddenException, Get, Header, Inject, Injectable, Patch, Post, Req, ServiceUnavailableException, UnauthorizedException, UseGuards } from '@nestjs/common';
+import { Body, ConflictException, Controller, Delete, ForbiddenException, Get, Header, Inject, Injectable, Param, Patch, Post, Req, ServiceUnavailableException, UnauthorizedException, UseGuards } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { createHash, randomBytes } from 'node:crypto';
-import { loginRequestSchema, registerRequestSchema, timeZoneSchema, userSchema } from '@campusflow/contracts';
+import { accountSessionRevokedSchema, accountSessionsSchema, idSchema, loginRequestSchema, registerRequestSchema, timeZoneSchema, userSchema } from '@campusflow/contracts';
 import { z } from 'zod';
 import { AuthGuard, CurrentToken, CurrentUser, RequestUser, ZodPipe, toIso } from './common';
 import { PrismaService } from './prisma.service';
@@ -71,6 +71,21 @@ export class AuthService {
     return result;
   }
   async logout(token: string): Promise<void> { await this.prisma.session.updateMany({where:{tokenHash:createHash('sha256').update(token).digest('hex'),revokedAt:null},data:{revokedAt:new Date()}}); }
+  async sessions(userId: string, token: string) {
+    const now = new Date();
+    const tokenHash = createHash('sha256').update(token).digest('hex');
+    const rows = await this.prisma.session.findMany({ where: { userId, revokedAt: null, expiresAt: { gt: now } }, orderBy: { createdAt: 'desc' }, select: { id: true, createdAt: true, expiresAt: true, tokenHash: true } });
+    return accountSessionsSchema.parse({ sessions: rows.map(row => ({ id: row.id, createdAt: toIso(row.createdAt), expiresAt: toIso(row.expiresAt), current: row.tokenHash === tokenHash })) });
+  }
+  async revokeSession(userId: string, sessionId: string) {
+    const result = await this.prisma.session.updateMany({ where: { id: sessionId, userId, revokedAt: null }, data: { revokedAt: new Date() } });
+    if (!result.count) throw new UnauthorizedException('That session is no longer active.');
+    return accountSessionRevokedSchema.parse({ revoked: true });
+  }
+  async revokeAllSessions(userId: string) {
+    await this.prisma.session.updateMany({ where: { userId, revokedAt: null }, data: { revokedAt: new Date() } });
+    return accountSessionRevokedSchema.parse({ revoked: true });
+  }
   async admitPassword(userId: string, source: string) { await this.rates.admitPassword(userId, source); }
   async confirmCurrentPassword(password: string, encoded: string) {
     if (!await verifyPassword(password, encoded)) throw new ForbiddenException('Current password is incorrect. Your account has been kept.');
@@ -83,6 +98,9 @@ export class AuthService {
   @Post('register') @Header('Cache-Control', 'private, no-store') register(@Body(new ZodPipe(registerRequestSchema)) body:z.infer<typeof registerRequestSchema>, @Req() request: SourceRequest) { return this.auth.register(body, requestSource(request)); }
   @Post('login') @Header('Cache-Control', 'private, no-store') login(@Body(new ZodPipe(loginRequestSchema)) body:z.infer<typeof loginRequestSchema>, @Req() request: SourceRequest) { return this.auth.login(body, requestSource(request)); }
   @Post('logout') @UseGuards(AuthGuard) async logout(@CurrentToken() token:string):Promise<void> { await this.auth.logout(token); }
+  @Get('sessions') @UseGuards(AuthGuard) sessions(@CurrentUser() user:RequestUser, @CurrentToken() token:string) { return this.auth.sessions(user.id, token); }
+  @Delete('sessions/:id') @UseGuards(AuthGuard) revokeSession(@CurrentUser() user:RequestUser, @Param('id', new ZodPipe(idSchema)) sessionId:string) { return this.auth.revokeSession(user.id, sessionId); }
+  @Post('sessions/revoke-all') @UseGuards(AuthGuard) revokeAllSessions(@CurrentUser() user:RequestUser) { return this.auth.revokeAllSessions(user.id); }
 }
 
 @Controller('me') @UseGuards(AuthGuard) export class MeController {

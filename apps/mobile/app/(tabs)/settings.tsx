@@ -77,6 +77,7 @@ export default function SettingsScreen() {
 
     <Group title="Account">
       <Row icon="shield-checkmark-outline" tint={colors.moss} title="Account & privacy" detail="Export or delete your data" onPress={() => router.push('/account')}/>
+      <Row icon="phone-portrait-outline" tint={colors.blue} title="Active sessions" detail="Review and sign out devices" onPress={() => router.push('/sessions')}/>
       <Row icon="help-buoy-outline" tint={colors.blue} title="Help & data" label="Open Help & data" detail="Answers and how your information is used" onPress={() => router.push('/help')}/>
     </Group>
 
