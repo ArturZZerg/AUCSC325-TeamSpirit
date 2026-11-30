@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import request from 'supertest';
+import { userExerciseLimit, userProgramLimit } from '@campusflow/contracts';
 import { AppModule } from '../src/app.module';
 import { PrismaService } from '../src/prisma.service';
 const databaseSuite = process.env.DATABASE_URL ? describe : describe.skip;
@@ -151,6 +152,26 @@ databaseSuite('Gym enrollment and recorded workouts', () => {
     expect(overview.body.programs[0].days.map((day: { id: string; archived?: boolean }) => [day.id, !!day.archived])).toEqual([['day-push', false], ['day-pull', false], ['day-copy', true]]);
     await client().post('/gym/import/opengym').set('Authorization', importer).set('Content-Type', 'application/json').send({ unit: 'lb' }).expect(415);
     await client().post('/gym/import/opengym').set('Authorization', importer).set('Content-Type', 'application/octet-stream').send(Buffer.from('{"hello":1}')).expect(400);
+  });
+  it('keeps openGym imports within the exercise and program limits without writing anything when over', async () => {
+    const registered = await client().post('/auth/register').send({ email: `${marker}-import-limit@example.test`, displayName: 'Importer',
+      password: 'recorded-gym-test-123', timeZone: 'America/Edmonton' }).expect(201);
+    const auth = `Bearer ${registered.body.accessToken}`, userId = registered.body.user.id as string;
+    const backup = readFileSync(path.join(__dirname, 'fixtures/opengym/state.json'));
+    const upload = () => client().post('/gym/import/opengym').set('Authorization', auth).set('Content-Type', 'application/octet-stream').send(backup);
+    const exercise = { equipment: 'other', load: 'external', muscles: ['core'] };
+    // The fixture adds 3 exercises: 498 + 3 is over 500.
+    await db.userExercise.createMany({ data: Array.from({ length: userExerciseLimit - 2 }, (_, index) => ({ userId, name: `Move ${index}`, ...exercise })) });
+    expect((await upload().expect(400)).body.message).toContain('adds 3 exercises');
+    expect(await db.userExercise.count({ where: { userId } })).toBe(userExerciseLimit - 2);
+    expect(await db.workout.count({ where: { userId } })).toBe(0);
+    await db.userExercise.deleteMany({ where: { userId, name: 'Move 0' } });
+    await db.userProgram.createMany({ data: Array.from({ length: userProgramLimit }, (_, index) => ({ userId, name: `Plan ${index}`, days: [] })) });
+    await upload().expect(400);
+    expect(await db.userExercise.count({ where: { userId } })).toBe(userExerciseLimit - 3);
+    await db.userProgram.deleteMany({ where: { userId, name: 'Plan 0' } });
+    expect((await upload().expect(200)).body).toMatchObject({ exercises: 3, programs: 1 });
+    expect(await db.userExercise.count({ where: { userId } })).toBe(userExerciseLimit);
   });
   it('exports enrollment and workouts and erases them with the account', async () => {
     await client().put('/gym/enrollment').set('Authorization', otherToken).send({ programId: 'dorm-room-starter', unit: 'kg', weeklyTarget: 3 }).expect(200);

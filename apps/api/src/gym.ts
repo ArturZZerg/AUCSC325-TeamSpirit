@@ -227,7 +227,15 @@ export class GymController {
       const counts = { exercises: 0, programs: 0, workouts: 0, bodyWeights: 0, skipped: data.skipped };
       const ids = new Map<string, string>();
       for (const row of await tx.userExercise.findMany({ where: { userId: user.id, sourceKey: { in: data.exercises.map(item => item.sourceKey) } } })) ids.set(row.sourceKey!, row.id);
-      for (const item of data.exercises.filter(entry => !ids.has(entry.sourceKey))) {
+      const newExercises = data.exercises.filter(entry => !ids.has(entry.sourceKey));
+      // Hold the same caps as POST /gym/exercises and /gym/programs (#244), checked before anything is written.
+      const exerciseCount = await tx.userExercise.count({ where: { userId: user.id } });
+      if (exerciseCount + newExercises.length > userExerciseLimit) throw new BadRequestException(
+        `This backup adds ${newExercises.length} exercises, but you have ${exerciseCount} of ${userExerciseLimit}. Delete some exercises and import again.`);
+      const importedProgram = await tx.userProgram.findUnique({ where: { userId_sourceKey: { userId: user.id, sourceKey: 'opengym:program' } }, select: { id: true } });
+      if (!importedProgram && data.days.length && await tx.userProgram.count({ where: { userId: user.id } }) >= userProgramLimit)
+        throw new BadRequestException(`You can keep up to ${userProgramLimit} programs. Delete one and import again.`);
+      for (const item of newExercises) {
         ids.set(item.sourceKey, (await tx.userExercise.create({ data: { userId: user.id, ...item } })).id);
         counts.exercises++;
       }
