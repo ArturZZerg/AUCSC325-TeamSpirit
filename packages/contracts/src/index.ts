@@ -187,7 +187,10 @@ export const updateManualAcademicItemSchema = createManualAcademicItemSchema.par
 }).strict().refine(value => Object.values(value).some(field => field !== undefined), 'Provide at least one change');
 
 export const goalScheduleSchema = z.discriminatedUnion('kind', [z.object({ kind: z.literal('daily') }), z.object({ kind: z.literal('weekly'), weekdays: z.array(z.number().int().min(1).max(7)).min(1) }), z.object({ kind: z.literal('weeklyTarget'), target: z.number().int().positive().max(7) })]);
-export const goalSchema = z.object({ id: idSchema, title: z.string().trim().min(1).max(240), category: categorySchema, schedule: goalScheduleSchema, timeZone: timeZoneSchema, reminder: scheduleSchema.nullable(), pausedAt: instantSchema.nullable(), snoozedUntil: instantSchema.nullable(), createdAt: instantSchema, updatedAt: instantSchema });
+/** An ended goal pause in goal-local dates, inclusive (ADR 030). */
+export const goalPauseSchema = z.object({ from: dateSchema, through: dateSchema }).strict().refine(value => value.from <= value.through, 'A pause ends on or after its start.');
+export const goalPauseLimit = 50;
+export const goalSchema = z.object({ id: idSchema, title: z.string().trim().min(1).max(240), category: categorySchema, schedule: goalScheduleSchema, timeZone: timeZoneSchema, reminder: scheduleSchema.nullable(), pausedAt: instantSchema.nullable(), pauses: z.array(goalPauseSchema).max(goalPauseLimit).default([]), snoozedUntil: instantSchema.nullable(), createdAt: instantSchema, updatedAt: instantSchema });
 export const createGoalSchema = goalSchema.pick({ title: true, category: true, schedule: true, timeZone: true, reminder: true }).extend({ reminder: explicitReminderInputSchema.nullable() }).partial({ category: true, reminder: true });
 export const updateGoalSchema = createGoalSchema.partial();
 export const goalCompletionSchema = z.object({ id: idSchema, goalId: idSchema, occurrenceKey: dateSchema, state: z.enum(['completed', 'skipped']), completedAt: instantSchema.nullable(), createdAt: instantSchema });

@@ -14,7 +14,7 @@ export function snapshotFixture(): OfflineSnapshot {
       estimatedMinutes: null, completedAt: null, snoozedUntil: null, mainGoalDate: null, createdAt: stamp, updatedAt: stamp }],
     taskCompletions: [{ taskId, occurrenceKey: '2025-03-09', completedAt: '2025-03-09T15:00:00Z' }],
     goals: [{ id: goalId, title: 'Exercise', category: 'health', schedule: { kind: 'daily' }, timeZone: 'Pacific/Honolulu',
-      reminder: null, pausedAt: null, snoozedUntil: null, createdAt: stamp, updatedAt: stamp }],
+      reminder: null, pausedAt: null, pauses: [], snoozedUntil: null, createdAt: stamp, updatedAt: stamp }],
     goalCompletions: [{ id: '40000000-0000-4000-8000-000000000001', goalId, occurrenceKey: '2025-03-08',
       state: 'skipped', completedAt: null, createdAt: stamp }], events: [], savedEvents: [],
   };
