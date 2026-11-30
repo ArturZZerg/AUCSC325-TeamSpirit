@@ -32,6 +32,7 @@ const disclaimer = [
   'Imported deadlines can be late, incomplete or wrong. Always check important dates in Canvas.',
 ];
 const message = (error: unknown, fallback: string) => error instanceof Error && error.message ? error.message : fallback;
+const countLabel = (count: number, singular: string, plural = `${singular}s`) => `${count} ${count === 1 ? singular : plural}`;
 
 export default function CanvasScreen() {
   const session = useSessionStore(state => state.session);
@@ -54,7 +55,7 @@ function CanvasConnection({ userId, timeZone }: { userId: string; timeZone: stri
   };
   const sync = async () => {
     const result = canvasSyncResultSchema.parse(await action.mutateAsync({ path: '/canvas/sync', method: 'POST', body: {}, timeoutMs: canvasTimeoutMs }));
-    return `Synced ${result.coursesUpdated} ${result.coursesUpdated === 1 ? 'course' : 'courses'} and ${result.academicItemsUpdated} ${result.academicItemsUpdated === 1 ? 'assignment' : 'assignments'}.`;
+    return `Canvas sync complete: ${countLabel(result.coursesUpdated, 'course')}, ${countLabel(result.academicItemsUpdated, 'coursework item')}, and ${countLabel(result.eventsUpdated, 'calendar event')} found.`;
   };
   const connect = () => run('Connecting…', async () => {
     const parsed = canvasTokenConnectSchema.safeParse({ baseUrl, accessToken: token });
@@ -115,10 +116,11 @@ function CanvasConnection({ userId, timeZone }: { userId: string; timeZone: stri
 
 function Connected({ status, timeZone, working, onSync, onDisconnect }: { status: CanvasConnectionStatus; timeZone: string; working?: string; onSync(): void; onDisconnect(): void }) {
   const when = status.lastSuccessfulSyncAt ? syncedLabel(status.lastSuccessfulSyncAt, timeZone) : 'not yet';
+  const attempted = status.lastSyncAttemptAt ? syncedLabel(status.lastSyncAttemptAt, timeZone) : 'not yet';
   return <Card>
     <View style={styles.step}><Ionicons name="checkmark-circle" size={22} color={colors.moss}/><Text style={[styles.item, styles.grow]}>Connected to {status.baseUrl?.replace(/^https:\/\//, '')}</Text></View>
-    <Text style={styles.meta}>Last synced {when}. CampusFlow checks Canvas for changes about every 30 minutes; use Sync now for an immediate update.</Text>
-    {status.lastError && <Text accessibilityRole="alert" style={styles.warning}>{status.lastError}</Text>}
+    <Text style={styles.meta}>Last successful sync: {when}. Last attempt: {attempted}. CampusFlow checks Canvas for changes about every 30 minutes; use Sync now for an immediate update.</Text>
+    {status.lastError && <Text accessibilityRole="alert" style={styles.warning}>The latest sync did not finish. Your previously imported data is still available. {status.lastError}</Text>}
     <Button title={working === 'Syncing…' ? working : 'Sync now'} disabled={!!working} onPress={onSync}/>
     <Button title={working === 'Disconnecting…' ? working : 'Disconnect Canvas'} tone="plain" disabled={!!working} onPress={onDisconnect}/>
   </Card>;
