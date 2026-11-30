@@ -1,4 +1,4 @@
-import { eventRange, selectEvents, withoutRepeatedListings } from './integrations/events/event-query';
+import { eventRange, selectEvents, storedEventWindow, withoutRepeatedListings } from './integrations/events/event-query';
 import { createHash, randomUUID } from 'node:crypto';
 import { assessmentGroupLimit, assessmentLimit, courseAssessmentMax, createAssessmentGroupSchema, createAssessmentSchema, updateAssessmentGroupSchema, updateAssessmentSchema, createCourseSchema, createManualAcademicItemSchema, goalLimit, manualAcademicItemLimit, manualCourseLimit, personalTaskLimit, manualCourseSource, updateCourseSchema, updateManualAcademicItemSchema, manualAcademicSource } from '@campusflow/contracts';
 import { createTaskTemplateSchema, taskTemplateSchema, updateTaskTemplateSchema } from '@campusflow/contracts';
@@ -642,9 +642,10 @@ const taskTemplateDto = (template: TaskTemplate) => taskTemplateSchema.parse({
  constructor(private readonly prisma: PrismaService, private readonly reminders: ReminderService) {}
  @Get() async list(@CurrentUser() u: RequestUser, @Query(new ZodPipe(eventQuerySchema)) query: z.infer<typeof eventQuerySchema>) {
    const range = eventRange(query, u.timeZone);
+   // Narrow in SQL first (#185); selectEvents still applies the exact local-time overlap.
    const rows = await this.prisma.event.findMany({ where: {
      OR: [{ sourceScope: 'public' }, { sourceScope: `user:${u.id}` }],
-     ...(query.category ? { category: query.category } : {}),
+     ...(query.category ? { category: query.category } : {}), ...storedEventWindow(range),
    }, include: { savedBy: { where: { userId: u.id } } } });
    return selectEvents(withoutRepeatedListings(rows.map(r => campusEventSchema.parse({ ...eventDto(r), saved: r.savedBy.length > 0, includedInPlan: r.savedBy[0]?.includedInPlan ?? false, savedReminder: r.savedBy[0]?.reminder ?? null }))), range, u.timeZone);
  }
