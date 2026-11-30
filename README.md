@@ -235,6 +235,18 @@ npm run db:migrate
 npm run dev:api
 ```
 
+To run the API's PostgreSQL-backed tests without configuring a local database,
+use the disposable database runner. It starts a temporary PostgreSQL 17
+container on an available local port, applies the repository migrations, runs
+the guarded database suites, and removes only its own container when finished:
+
+```sh
+npm run test:db
+```
+
+Docker must be running. Additional Jest arguments can be forwarded after `--`,
+for example `npm run test:db -- --testNamePattern="Canvas"`.
+
 The API should now be listening at `http://127.0.0.1:3000`. Keep this terminal
 running while testing it from a second terminal.
 
