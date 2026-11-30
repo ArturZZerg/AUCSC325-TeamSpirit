@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Reminders (#249): the app schedules at most the 60 soonest device
+  notifications. iOS silently dropped anything past 64, and some Android
+  phones failed the whole update past about 500 alarms. Later reminders are
+  scheduled automatically once earlier ones have fired.
+
 - Account limits (#241, #242): creating tasks (10,000), goals (100), classes
   (100), active study plans (100) and manual coursework (2,000) now stops at a
   per-account cap with a clear message, so list and Today reads stay bounded.
