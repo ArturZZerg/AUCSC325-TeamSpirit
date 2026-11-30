@@ -11,7 +11,7 @@ import type { Goal } from '@/lib/types';
 
 const letters = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
 const weekdayNames = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-const statusText: Record<GoalDayStatus, string> = { done: 'completed', skipped: 'skipped', missed: 'missed', open: 'not yet recorded', rest: 'not scheduled', before: 'before this goal' };
+const statusText: Record<GoalDayStatus, string> = { done: 'completed', skipped: 'skipped', missed: 'missed', open: 'not yet recorded', rest: 'not scheduled', before: 'before this goal', paused: 'paused' };
 
 export function scheduleLabel(goal: Goal) {
   return goal.schedule.kind === 'weeklyTarget' ? `${goal.schedule.target} times this week`
@@ -27,10 +27,13 @@ export function HabitCard({ goal, disabled, pending, expanded, onToggleExpanded,
   const { date } = useTodayClock(goal.timeZone);
   const history = useGoalHistory(goal.id);
   const since = localDateAt(goal.createdAt, goal.timeZone);
+  // While paused, days from the pause on are neutral rather than missed (#246).
+  const pausedFrom = goal.pausedAt ? localDateAt(goal.pausedAt, goal.timeZone) : undefined;
   // Streak walks can cover months of goal-local days; recompute only when inputs change.
   const { progress, streak, days } = useMemo(() => history.data === undefined ? { progress: undefined, streak: undefined, days: undefined } : {
-    progress: weeklyGoalProgress(goal, history.data, date), streak: goalStreak(goal, history.data, date, since), days: goalRecentDays(goal, history.data, date, since),
-  }, [goal, history.data, date, since]);
+    progress: weeklyGoalProgress(goal, history.data, date), streak: goalStreak({ ...goal, pausedFrom }, history.data, date, since),
+    days: goalRecentDays({ ...goal, pausedFrom }, history.data, date, since),
+  }, [goal, history.data, date, since, pausedFrom]);
   const completion = history.data?.find(row => row.occurrenceKey === date);
   const onDay = goal.schedule.kind === 'weeklyTarget' || goalOccursOn({ id: goal.id, title: goal.title, schedule: goal.schedule, timeZone: goal.timeZone }, date);
   const canComplete = history.data !== undefined && !goal.pausedAt && onDay && !completion;
@@ -88,7 +91,7 @@ export function HabitCard({ goal, disabled, pending, expanded, onToggleExpanded,
 const dotStyles = StyleSheet.create({
   done: { backgroundColor: colors.plum, borderColor: colors.plum }, skipped: { backgroundColor: colors.line, borderColor: colors.line },
   missed: { backgroundColor: colors.dangerSurface, borderColor: colors.dangerLine }, open: { borderColor: colors.plum, borderStyle: 'dashed' },
-  rest: { borderColor: colors.line }, before: { borderColor: 'transparent' },
+  rest: { borderColor: colors.line }, before: { borderColor: 'transparent' }, paused: { borderColor: colors.line, borderStyle: 'dotted' },
 });
 const styles = StyleSheet.create({
   card: { backgroundColor: colors.card, borderRadius: 18, padding: 14, gap: 10, borderWidth: 1, borderColor: colors.line }, paused: { opacity: 0.8 },

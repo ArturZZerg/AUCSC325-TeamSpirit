@@ -7,6 +7,15 @@
   phones failed the whole update past about 500 alarms. Later reminders are
   scheduled automatically once earlier ones have fired.
 
+- Goals (#246): while a goal is paused, days from the pause on show as paused
+  instead of missed, and the streak no longer drops to zero. A weekly target
+  that misses its target in a week overlapping the pause is neutral. After
+  resuming, the pause is not remembered yet (#247).
+
+- Gym (#244): an openGym backup import now respects the 500-exercise and
+  50-program limits. An import that would go over is refused before anything
+  is written, and the message says how many exercises it would add.
+
 - Account limits (#241, #242): creating tasks (10,000), goals (100), classes
   (100), active study plans (100) and manual coursework (2,000) now stops at a
   per-account cap with a clear message, so list and Today reads stay bounded.
