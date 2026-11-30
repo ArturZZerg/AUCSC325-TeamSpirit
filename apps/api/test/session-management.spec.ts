@@ -38,6 +38,6 @@ describe('account session management', () => {
 
   it('rejects a session that is already inactive', async () => {
     const updateMany = jest.fn().mockResolvedValue({ count: 0 });
-    await expect(service({ session: { updateMany } }).revokeSession(userId, sessionId)).rejects.toMatchObject({ status: 401 });
+    await expect(service({ session: { updateMany } }).revokeSession(userId, sessionId)).rejects.toMatchObject({ status: 404 });
   });
 });

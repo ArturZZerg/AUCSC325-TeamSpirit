@@ -1,4 +1,4 @@
-import { Body, ConflictException, Controller, Delete, ForbiddenException, Get, Header, Inject, Injectable, Param, Patch, Post, Req, ServiceUnavailableException, UnauthorizedException, UseGuards } from '@nestjs/common';
+import { Body, ConflictException, Controller, Delete, ForbiddenException, Get, Header, Inject, Injectable, NotFoundException, Param, Patch, Post, Req, ServiceUnavailableException, UnauthorizedException, UseGuards } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { createHash, randomBytes } from 'node:crypto';
 import { accountSessionRevokedSchema, accountSessionsSchema, idSchema, loginRequestSchema, registerRequestSchema, timeZoneSchema, userSchema } from '@campusflow/contracts';
@@ -79,7 +79,7 @@ export class AuthService {
   }
   async revokeSession(userId: string, sessionId: string) {
     const result = await this.prisma.session.updateMany({ where: { id: sessionId, userId, revokedAt: null }, data: { revokedAt: new Date() } });
-    if (!result.count) throw new UnauthorizedException('That session is no longer active.');
+    if (!result.count) throw new NotFoundException('That session is no longer active.');
     return accountSessionRevokedSchema.parse({ revoked: true });
   }
   async revokeAllSessions(userId: string) {
@@ -98,7 +98,7 @@ export class AuthService {
   @Post('register') @Header('Cache-Control', 'private, no-store') register(@Body(new ZodPipe(registerRequestSchema)) body:z.infer<typeof registerRequestSchema>, @Req() request: SourceRequest) { return this.auth.register(body, requestSource(request)); }
   @Post('login') @Header('Cache-Control', 'private, no-store') login(@Body(new ZodPipe(loginRequestSchema)) body:z.infer<typeof loginRequestSchema>, @Req() request: SourceRequest) { return this.auth.login(body, requestSource(request)); }
   @Post('logout') @UseGuards(AuthGuard) async logout(@CurrentToken() token:string):Promise<void> { await this.auth.logout(token); }
-  @Get('sessions') @UseGuards(AuthGuard) sessions(@CurrentUser() user:RequestUser, @CurrentToken() token:string) { return this.auth.sessions(user.id, token); }
+  @Get('sessions') @UseGuards(AuthGuard) @Header('Cache-Control', 'private, no-store') sessions(@CurrentUser() user:RequestUser, @CurrentToken() token:string) { return this.auth.sessions(user.id, token); }
   @Delete('sessions/:id') @UseGuards(AuthGuard) revokeSession(@CurrentUser() user:RequestUser, @Param('id', new ZodPipe(idSchema)) sessionId:string) { return this.auth.revokeSession(user.id, sessionId); }
   @Post('sessions/revoke-all') @UseGuards(AuthGuard) revokeAllSessions(@CurrentUser() user:RequestUser) { return this.auth.revokeAllSessions(user.id); }
 }
