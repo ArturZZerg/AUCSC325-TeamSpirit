@@ -4,8 +4,11 @@ type DateOnly = string;
 type Schedule = { kind: 'daily' } | { kind: 'weekly'; weekdays: number[] } | { kind: 'weeklyTarget'; target: number };
 type CompletionRecord = { goalId: string; occurrenceKey: DateOnly; state: 'completed' | 'skipped' };
 export type GoalDayStatus = 'done' | 'skipped' | 'missed' | 'open' | 'rest' | 'before' | 'paused';
-/** `pausedFrom` is the goal-local date a currently paused goal was paused; unrecorded days from then on are neutral. */
-type StreakGoal = { id: string; schedule: Schedule; pausedFrom?: DateOnly };
+/**
+ * `pausedFrom` is the goal-local date a currently paused goal was paused; `pauses` are ended
+ * pauses, inclusive (ADR 030). Unrecorded days inside either are neutral.
+ */
+type StreakGoal = { id: string; schedule: Schedule; pausedFrom?: DateOnly; pauses?: readonly { from: DateOnly; through: DateOnly }[] };
 export type GoalStreak = { unit: 'day' | 'week'; current: number; best: number };
 
 /** History older than this is not walked; streaks are capped rather than unbounded. */
@@ -18,7 +21,12 @@ function index(goalId: string, history: readonly CompletionRecord[]) {
   for (const row of history) if (row.goalId === goalId) states.set(row.occurrenceKey, row.state);
   return states;
 }
-const pausedOn = (goal: StreakGoal, date: Temporal.PlainDate) => !!goal.pausedFrom && Temporal.PlainDate.compare(date, day(goal.pausedFrom)) >= 0;
+/** True when any day in [start, end] falls inside the current or an ended pause. */
+const pausedBetween = (goal: StreakGoal, start: Temporal.PlainDate, end: Temporal.PlainDate) => {
+  const first = start.toString(), last = end.toString();
+  return (!!goal.pausedFrom && goal.pausedFrom <= last) || (goal.pauses ?? []).some(pause => pause.from <= last && pause.through >= first);
+};
+const pausedOn = (goal: StreakGoal, date: Temporal.PlainDate) => pausedBetween(goal, date, date);
 const scheduledOn = (schedule: Schedule, date: Temporal.PlainDate) =>
   schedule.kind === 'daily' || (schedule.kind === 'weekly' && schedule.weekdays.includes(date.dayOfWeek));
 /** Walk from goal creation, or an earlier recorded occurrence, bounded by the lookback. */
@@ -61,8 +69,8 @@ export function goalStreak(goal: StreakGoal, history: readonly CompletionRecord[
         const current = week.add({ days: offset });
         if (Temporal.PlainDate.compare(current, end) <= 0 && states.get(current.toString()) === 'completed') completed++;
       }
-      // A week that overlaps the current pause is neutral unless it still reached the target.
-      weeks.push(completed >= target ? 'hit' : pausedOn(goal, week.add({ days: 6 })) ? 'skip' : 'miss');
+      // A week that overlaps a pause is neutral unless it still reached the target.
+      weeks.push(completed >= target ? 'hit' : pausedBetween(goal, week, week.add({ days: 6 })) ? 'skip' : 'miss');
     }
     // The current week is still in progress: reaching it counts, not reaching it yet doesn't break.
     const inProgress = weeks.pop() ?? 'skip';

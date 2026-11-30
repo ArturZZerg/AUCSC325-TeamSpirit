@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Goals (#247, ADR 030): resuming a goal now remembers the pause. Paused days
+  stay neutral in the streak and the 7-day strip after resume instead of
+  turning into missed days. Goals carry their ended pauses (`pauses`), which
+  are included in the offline snapshot and the account export. Each goal keeps
+  its 50 most recent pauses.
+
 - Reminders (#249): the app schedules at most the 60 soonest device
   notifications. iOS silently dropped anything past 64, and some Android
   phones failed the whole update past about 500 alarms. Later reminders are

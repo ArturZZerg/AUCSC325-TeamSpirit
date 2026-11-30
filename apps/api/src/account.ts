@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { AuthService } from './auth';
 import { AuthGuard, CurrentUser, RequestUser, ZodPipe } from './common';
 import { PrismaService } from './prisma.service';
+import { goalPausesInclude, pauseDto } from './data';
 import { recoveryRecipientHash } from './auth-recovery/recovery-secrets';
 import { requestSource, type SourceRequest } from './request-source';
 
@@ -37,7 +38,7 @@ const accountFields = {
   foodEntries: { select: { id: true, date: true, meal: true, name: true, grams: true, kcal: true, protein: true, fat: true, carbs: true, fiber: true,
     source: true, sourceRef: true, createdAt: true }, orderBy: { createdAt: 'asc' } },
   goals: { select: { id: true, title: true, category: true, schedule: true, timeZone: true, reminder: true,
-    pausedAt: true, snoozedUntil: true, createdAt: true, updatedAt: true } },
+    pausedAt: true, snoozedUntil: true, createdAt: true, updatedAt: true, ...goalPausesInclude } },
   goalCompletions: { select: { id: true, goalId: true, occurrenceKey: true, state: true, completedAt: true, createdAt: true } },
   wellnessEntries: { select: { id: true, date: true, mood: true, energy: true, stress: true, note: true, createdAt: true } },
   savedEvents: { select: { eventId: true, includedInPlan: true, reminder: true, savedAt: true, event: { select: eventFields } } },
@@ -65,13 +66,13 @@ export class AccountService {
       const [stamp] = await tx.$queryRaw<{ at: Date }[]>`SELECT transaction_timestamp() AS "at"`;
       const record = await tx.user.findUnique({ where: { id: userId }, select: accountFields });
       if (!record) throw new UnauthorizedException('Account is unavailable.');
-      const { tasks, classSchedules, notificationPreference, foodEntries, ...data } = record;
+      const { tasks, classSchedules, notificationPreference, foodEntries, goals, ...data } = record;
       const privateEvents = await tx.event.findMany({ where: { sourceScope: `user:${userId}` }, select: eventFields });
       const { id, email, displayName, timeZone, createdAt, ...collections } = data;
       // Convert whitelisted Date fields; validate the complete public shape before returning it.
       return accountExportSchema.parse(JSON.parse(JSON.stringify({ format: 'campusflow-account', version: 1,
         capturedAt: stamp.at, coverage: 'server-saved', profile: { id, email, displayName, timeZone, createdAt },
-        ...collections, personalTasks: tasks, classes: classSchedules, notificationPreferences: notificationPreference, privateEvents,
+        ...collections, goals: goals.map(goal => ({ ...goal, pauses: pauseDto(goal.pauses) })), personalTasks: tasks, classes: classSchedules, notificationPreferences: notificationPreference, privateEvents,
         foodEntries: foodEntries.map(({ kcal, protein, fat, carbs, fiber, ...entry }) => ({ ...entry, nutrients: { kcal, protein, fat, carbs, fiber } })) })));
     }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 30000 });
   }

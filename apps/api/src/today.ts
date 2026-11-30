@@ -4,6 +4,7 @@ import { addCalendarDays, composeToday, localDateAt, sourceAvailabilityAt, type 
 import { manualAcademicSource, offlineSnapshotSchema, todayQuerySchema, todayResponseSchema, type OfflineSnapshot } from '@campusflow/contracts';
 import { AuthGuard, CurrentUser, RequestUser, ZodPipe, toIso } from './common';
 import { PrismaService } from './prisma.service';
+import { goalPausesInclude, pauseDto } from './data';
 
 /** App-level wire/domain mapping; shared packages remain independent. */
 export function snapshotToDomainInput(snapshot: OfflineSnapshot, date: string, now: string): TodayInput {
@@ -65,7 +66,7 @@ export class TodayService {
         tx.taskCompletion.findMany({ where: { userId: user.id, task: { userId: user.id } } }),
         tx.course.findMany({ where: { userId: user.id } }),
         tx.academicItem.findMany({ where: { userId: user.id } }),
-        tx.goal.findMany({ where: { userId: user.id } }),
+        tx.goal.findMany({ where: { userId: user.id }, include: goalPausesInclude }),
         tx.goalCompletion.findMany({ where: { userId: user.id, goal: { userId: user.id } } }),
         tx.event.findMany({ where: visibility }),
         tx.savedEvent.findMany({ where: { userId: user.id, event: visibility } }),
@@ -87,7 +88,7 @@ export class TodayService {
         personalTasks: tasks.map(task => ({ ...task, completedAt: task.completedAt?.toISOString() ?? null,
           snoozedUntil: task.snoozedUntil?.toISOString() ?? null, createdAt: toIso(task.createdAt), updatedAt: toIso(task.updatedAt) })),
         taskCompletions: taskCompletions.map(row => ({ taskId: row.taskId, occurrenceKey: row.occurrenceKey, completedAt: toIso(row.completedAt) })),
-        goals: goals.map(goal => ({ ...goal, pausedAt: goal.pausedAt?.toISOString() ?? null,
+        goals: goals.map(goal => ({ ...goal, pauses: pauseDto(goal.pauses), pausedAt: goal.pausedAt?.toISOString() ?? null,
           snoozedUntil: goal.snoozedUntil?.toISOString() ?? null, createdAt: toIso(goal.createdAt), updatedAt: toIso(goal.updatedAt) })),
         goalCompletions: completions.map(row => ({ ...row, completedAt: row.completedAt?.toISOString() ?? null, createdAt: toIso(row.createdAt) })),
         events,

@@ -83,3 +83,26 @@ describe('paused goals (#246)', () => {
     expect(goalStreak({ ...target, pausedFrom: '2026-10-21' }, history, '2026-10-27', '2026-09-28').current).toBe(0);
   });
 });
+
+describe('ended goal pauses (#247, ADR 030)', () => {
+  const history = done('2026-10-05', '2026-10-06', '2026-10-07', '2026-10-12', '2026-10-13');
+  it('keeps the daily streak across a pause that has ended', () => {
+    expect(goalStreak(daily, history, '2026-10-14', '2026-10-05').current).toBe(2);
+    expect(goalStreak({ ...daily, pauses: [{ from: '2026-10-08', through: '2026-10-11' }] }, history, '2026-10-14', '2026-10-05'))
+      .toEqual({ unit: 'day', current: 5, best: 5 });
+  });
+  it('shows ended-pause days as paused and other unrecorded days as missed', () => {
+    const days = goalRecentDays({ ...daily, pauses: [{ from: '2026-10-09', through: '2026-10-10' }] }, history, '2026-10-14', '2026-10-05');
+    expect(days.map(row => [row.date, row.status])).toEqual([
+      ['2026-10-08', 'missed'], ['2026-10-09', 'paused'], ['2026-10-10', 'paused'], ['2026-10-11', 'missed'],
+      ['2026-10-12', 'done'], ['2026-10-13', 'done'], ['2026-10-14', 'open'],
+    ]);
+  });
+  it('treats unreached weekly-target weeks overlapping an ended pause as neutral', () => {
+    const target = { id, schedule: { kind: 'weeklyTarget' as const, target: 2 } };
+    const weeks = done('2026-09-29', '2026-09-30', '2026-10-13', '2026-10-14');
+    expect(goalStreak(target, weeks, '2026-10-20', '2026-09-28').current).toBe(1);
+    // Week of Oct 5 missed the target but overlaps the Oct 9-11 pause.
+    expect(goalStreak({ ...target, pauses: [{ from: '2026-10-09', through: '2026-10-11' }] }, weeks, '2026-10-20', '2026-09-28').current).toBe(2);
+  });
+});
