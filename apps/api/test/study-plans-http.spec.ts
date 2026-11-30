@@ -13,7 +13,7 @@ const item = { id: itemId, userId, courseId: null, title: 'Report', kind: 'assig
 describe('Study plan HTTP boundaries (ToR 3.2, 4, 7)', () => {
   let app: INestApplication;
   const prisma = { session: { findUnique: jest.fn() }, $transaction: jest.fn(), $queryRaw: jest.fn(),
-    studyPlan: { findUnique: jest.fn(), create: jest.fn(), findMany: jest.fn(), updateMany: jest.fn(), findFirstOrThrow: jest.fn() }, academicItem: { findFirst: jest.fn() } };
+    personalTask: { count: jest.fn() }, studyPlan: { count: jest.fn(), findUnique: jest.fn(), create: jest.fn(), findMany: jest.fn(), updateMany: jest.fn(), findFirstOrThrow: jest.fn() }, academicItem: { findFirst: jest.fn() } };
   const client = () => request(app.getHttpServer()), auth = { Authorization: 'Bearer study-test' };
   beforeAll(async () => {
     const module = await Test.createTestingModule({ controllers: [StudyPlansController], providers: [AuthGuard, { provide: PrismaService, useValue: prisma }] }).compile();
@@ -22,6 +22,7 @@ describe('Study plan HTTP boundaries (ToR 3.2, 4, 7)', () => {
   beforeEach(() => {
     jest.resetAllMocks(); prisma.session.findUnique.mockResolvedValue({ revokedAt: null, expiresAt: new Date('2099-01-01'), user: { id: userId } });
     prisma.$transaction.mockImplementation(async (work: (tx: typeof prisma) => Promise<unknown>) => work(prisma));
+    prisma.studyPlan.count.mockResolvedValue(0); prisma.personalTask.count.mockResolvedValue(0);
     prisma.$queryRaw.mockResolvedValue([]); prisma.academicItem.findFirst.mockResolvedValue(item); prisma.studyPlan.findMany.mockResolvedValue([]);
     prisma.studyPlan.create.mockImplementation(({ data }: { data: object }) => ({ ...data, deadlineWhenPlanned: null, id: itemId, academicItem: item, tasks: [], createdAt: now }));
     prisma.studyPlan.updateMany.mockResolvedValue({ count: 1 });

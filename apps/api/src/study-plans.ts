@@ -1,7 +1,7 @@
 import { BadRequestException, Body, ConflictException, Controller, Get, NotFoundException, Param, Patch, Post, UseGuards } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 import { Prisma } from '@prisma/client';
-import { createStudyPlanSchema, studyPlanSchema, updateStudyPlanSchema, type CreateStudyPlan } from '@campusflow/contracts';
+import { createStudyPlanSchema, personalTaskLimit, studyPlanLimit, studyPlanSchema, updateStudyPlanSchema, type CreateStudyPlan } from '@campusflow/contracts';
 import { z } from 'zod';
 import { AuthGuard, CurrentUser, RequestUser, ZodPipe, parseUuid } from './common';
 import { PrismaService } from './prisma.service';
@@ -48,6 +48,9 @@ export class StudyPlansController {
       const item = await tx.academicItem.findFirst({ where: { id: body.academicItemId, userId: user.id } });
       if (!item) throw new BadRequestException('Coursework is unavailable. Refresh and choose an item from your account.');
       if (item.submissionState === 'submitted' || item.submissionState === 'graded') throw new BadRequestException('This coursework is already finished.');
+      // Plans are archived rather than deleted, so only active plans count toward the cap.
+      if (await tx.studyPlan.count({ where: { userId: user.id, archivedAt: null } }) >= studyPlanLimit) throw new BadRequestException(`You can have up to ${studyPlanLimit} active study plans. Archive a finished plan to add another.`);
+      if (await tx.personalTask.count({ where: { userId: user.id } }) + body.sessions.length > personalTaskLimit) throw new BadRequestException(`You can keep up to ${personalTaskLimit} tasks. Delete finished tasks to add this plan.`);
       return dto(await tx.studyPlan.create({ include, data: { userId: user.id, academicItemId: item.id, title: body.title,
         deadlineWhenPlanned: item.due ?? Prisma.JsonNull, requestKey: body.requestKey, requestHash,
         tasks: { create: body.sessions.map((session, index) => ({ userId: user.id, studyPlanOrder: index,

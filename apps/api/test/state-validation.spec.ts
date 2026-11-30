@@ -27,7 +27,7 @@ describe('task and goal state request validation (ToR sections 5 and 7)', () => 
     $transaction: jest.fn(),
     $queryRaw: jest.fn(),
     session: { findUnique: jest.fn() },
-    goal: { findFirst: jest.fn(), update: jest.fn(), create: jest.fn() },
+    goal: { count: jest.fn(), findFirst: jest.fn(), update: jest.fn(), create: jest.fn() },
     event: { findFirst: jest.fn() }, savedEvent: { upsert: jest.fn(), deleteMany: jest.fn() },
     personalTask: { findFirst: jest.fn(), update: jest.fn(), create: jest.fn() },
     reminder: { deleteMany: jest.fn(), create: jest.fn(), updateMany: jest.fn() },
@@ -48,7 +48,7 @@ describe('task and goal state request validation (ToR sections 5 and 7)', () => 
   beforeEach(() => {
     jest.resetAllMocks();
     prisma.$transaction.mockImplementation(async (work: (tx: typeof prisma) => Promise<unknown>) => work(prisma));
-    prisma.$queryRaw.mockResolvedValue([]);
+    prisma.$queryRaw.mockResolvedValue([]); prisma.goal.count.mockResolvedValue(0);
     prisma.session.findUnique.mockResolvedValue({
       revokedAt: null, expiresAt: new Date('2099-01-01'),
       user: { id: userId, email: 'student@example.test', displayName: 'Student', timeZone: 'America/Denver' },

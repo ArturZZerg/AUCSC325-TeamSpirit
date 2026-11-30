@@ -1,10 +1,10 @@
 import { BadRequestException, Body, Controller, Delete, Get, HttpCode, HttpException, NotFoundException, Param, PayloadTooLargeException, Post, Put, Req,
   UnprocessableEntityException, UnsupportedMediaTypeException, UseGuards } from '@nestjs/common';
 import type { IncomingMessage } from 'node:http';
-import { classImportMaxBytes, classImportPreviewSchema, classScheduleSchema, saveClassScheduleSchema, type SaveClassSchedule } from '@campusflow/contracts';
+import { classImportMaxBytes, classScheduleLimit, classImportPreviewSchema, classScheduleSchema, saveClassScheduleSchema, type SaveClassSchedule } from '@campusflow/contracts';
 import { addCalendarDays, localDateAt } from '@campusflow/domain';
 import type { ClassSchedule as ClassRow, Prisma } from '@prisma/client';
-import { AuthGuard, CurrentUser, RequestUser, ZodPipe, parseUuid } from './common';
+import { AuthGuard, CurrentUser, RequestUser, ZodPipe, lockAccountForLimit, parseUuid } from './common';
 import { PrismaService } from './prisma.service';
 import { IcsEventProvider, icsStopIssues } from './integrations/events/ics-event-provider';
 import { countRateBucket } from './rate-bucket';
@@ -47,7 +47,10 @@ export class ClassesController {
   }
   @Post() async create(@CurrentUser() user: RequestUser, @Body(new ZodPipe(saveClassScheduleSchema)) body: SaveClassSchedule) {
     return this.prisma.$transaction(async tx => {
+      // Account before course, matching course deletion's lock order.
+      await lockAccountForLimit(tx, user.id);
       await ownedCourse(tx, user.id, body.courseId);
+      if (await tx.classSchedule.count({ where: { userId: user.id } }) >= classScheduleLimit) throw new BadRequestException(`You can keep up to ${classScheduleLimit} classes.`);
       return dto(await tx.classSchedule.create({ data: { ...body, userId: user.id } }));
     });
   }

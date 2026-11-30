@@ -1,6 +1,6 @@
 import { eventRange, selectEvents, withoutRepeatedListings } from './integrations/events/event-query';
 import { createHash, randomUUID } from 'node:crypto';
-import { assessmentGroupLimit, assessmentLimit, courseAssessmentMax, createAssessmentGroupSchema, createAssessmentSchema, updateAssessmentGroupSchema, updateAssessmentSchema, createCourseSchema, createManualAcademicItemSchema, manualCourseLimit, manualCourseSource, updateCourseSchema, updateManualAcademicItemSchema, manualAcademicSource } from '@campusflow/contracts';
+import { assessmentGroupLimit, assessmentLimit, courseAssessmentMax, createAssessmentGroupSchema, createAssessmentSchema, updateAssessmentGroupSchema, updateAssessmentSchema, createCourseSchema, createManualAcademicItemSchema, goalLimit, manualAcademicItemLimit, manualCourseLimit, personalTaskLimit, manualCourseSource, updateCourseSchema, updateManualAcademicItemSchema, manualAcademicSource } from '@campusflow/contracts';
 import { createTaskTemplateSchema, taskTemplateSchema, updateTaskTemplateSchema } from '@campusflow/contracts';
 import { campusEventSchema } from '@campusflow/contracts';
 import { BadRequestException, Body, ConflictException, Controller, Delete, Get, Injectable, NotFoundException, Param, Patch, Post, Put, Query, UseGuards } from '@nestjs/common';
@@ -8,7 +8,7 @@ import { checklistItemSchema, checklistLimit, createChecklistItemSchema, createP
 import { Prisma, type TaskTemplate } from '@prisma/client';
 import { z } from 'zod';
 import { configureAcademicReminderSchema, academicReminderConfigurationSchema, dueSchema, eventQuerySchema, pauseGoalSchema, taskQuerySchema, academicItemSchema, completeGoalSchema, completePersonalTaskSchema, courseSchema, createGoalSchema, createPersonalTaskSchema, eventSchema, goalCompletionSchema, goalSchema, notificationPreferencesSchema, personalTaskSchema, reminderSchema, saveEventSchema, savedEventSchema, setMainGoalSchema, snoozeGoalSchema, snoozePersonalTaskSchema, updateGoalSchema, updateNotificationPreferencesSchema, updatePersonalTaskSchema, updateSavedEventSchema } from '@campusflow/contracts';
-import { AuthGuard, CurrentUser, RequestUser, ZodPipe, lockAccountRecords, parseUuid, toIso } from './common';
+import { AuthGuard, CurrentUser, RequestUser, ZodPipe, lockAccountForLimit, lockAccountRecords, parseUuid, toIso } from './common';
 import { PrismaService } from './prisma.service';
 import { AssessmentRow, checkGrades, Grades, GroupRow, readGrades, withGroup } from './course-grades';
 import { academicReminderFireAt, goalOccursOn, reminderAfterSnooze, taskOccursOn } from '@campusflow/domain';
@@ -173,10 +173,10 @@ const taskTemplateDto = (template: TaskTemplate) => taskTemplateSchema.parse({
       ...(b.courseId ? { courseId: b.courseId } : {}),
       ...(b.checklist ? { checklist: b.checklist } : {}) })).digest('hex');
     return this.prisma.$transaction(async tx => {
+      // Serialize account-scoped creation (retries and the task limit), following Focus/StudyPlan.
+      await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${u.id}::uuid FOR UPDATE`;
       await ownedCourseId(tx, u.id, b.courseId);
       if (b.requestKey) {
-        // Serialize account-scoped creation retries, following Focus/StudyPlan.
-        await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${u.id}::uuid FOR UPDATE`;
         const existing = await tx.taskCreationRequest.findUnique({ where: { userId_requestKey: { userId: u.id, requestKey: b.requestKey } } });
         if (existing) {
           if (existing.requestHash !== requestHash) throw new ConflictException('This save key belongs to a different task.');
@@ -185,6 +185,7 @@ const taskTemplateDto = (template: TaskTemplate) => taskTemplateSchema.parse({
           return taskDto(task);
         }
       }
+      if (await tx.personalTask.count({ where: { userId: u.id } }) >= personalTaskLimit) throw new BadRequestException(`You can keep up to ${personalTaskLimit} tasks. Delete finished tasks to add more.`);
       const task = await tx.personalTask.create({ data: {
         userId: u.id, title: b.title, description: b.description ?? null,
         ...(b.checklist ? { checklist: asJson(b.checklist.map(step => ({ ...step, done: false }))) } : {}),
@@ -340,6 +341,8 @@ const taskTemplateDto = (template: TaskTemplate) => taskTemplateSchema.parse({
    return this.prisma.$transaction(async tx => {
      await this.reminders.lockAcademicReminders(u.id, tx);
      await this.ownedCourse(u.id, b.courseId, tx);
+     // lockAcademicReminders holds the account row (NO KEY UPDATE), so this count cannot race.
+     if (await tx.academicItem.count({ where: { userId: u.id, source: manualAcademicSource } }) >= manualAcademicItemLimit) throw new BadRequestException(`You can add up to ${manualAcademicItemLimit} coursework items.`);
      const item = await tx.academicItem.create({ data: { userId: u.id, source: manualAcademicSource,
        externalId: randomUUID(), title: b.title, kind: b.kind, courseId: b.courseId ?? null,
        due: b.due ? asJson(b.due) : Prisma.JsonNull, submissionState: 'unsubmitted' } });
@@ -566,6 +569,8 @@ const taskTemplateDto = (template: TaskTemplate) => taskTemplateSchema.parse({
  @Get() async list(@CurrentUser() u:RequestUser){return (await this.prisma.goal.findMany({where:{userId:u.id},orderBy:{updatedAt:'desc'}})).map(goalDto);}
  @Post() async create(@CurrentUser() u: RequestUser, @Body(new ZodPipe(createGoalSchema)) b: z.infer<typeof createGoalSchema>) {
    return this.prisma.$transaction(async tx => {
+     await lockAccountForLimit(tx, u.id);
+     if (await tx.goal.count({ where: { userId: u.id } }) >= goalLimit) throw new BadRequestException(`You can keep up to ${goalLimit} goals.`);
      const goal = await tx.goal.create({ data: { userId: u.id, title: b.title, category: b.category ?? 'health', schedule: asJson(b.schedule), timeZone: b.timeZone, reminder: b.reminder ? asJson(b.reminder) : Prisma.JsonNull } });
      await this.reminders.replace(u.id, 'goal', goal.id, b.reminder, tx);
      return goalDto(goal);

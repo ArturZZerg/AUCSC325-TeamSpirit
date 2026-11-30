@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Account limits (#241, #242): creating tasks (10,000), goals (100), classes
+  (100), active study plans (100) and manual coursework (2,000) now stops at a
+  per-account cap with a clear message, so list and Today reads stay bounded.
+  Custom foods (300) and gym programs/exercises (50/500) already had caps, but
+  concurrent creates could slip past them; every capped create now counts under
+  a self-conflicting account lock. A retried task save still replays at the cap.
+
 - Sign-in privacy (#194): with verified registration, signing up with an
   email that already has an account returns the same "check your email"
   response as a new signup, without creating, changing or mailing anything.

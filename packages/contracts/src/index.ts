@@ -89,6 +89,16 @@ export const setMainGoalSchema = z.object({ date: dateSchema.nullable() });
 export const courseColorSchema = z.enum(['moss', 'blue', 'plum', 'coral', 'gold', 'teal', 'slate', 'rose']);
 export const manualCourseSource = 'manual' as const;
 export const manualCourseLimit = 40;
+/** Per-account caps on created records (#241). Generous for real use; they bound list and Today reads. */
+export const personalTaskLimit = 10_000;
+export const goalLimit = 100;
+export const classScheduleLimit = 100;
+/** Active (unarchived) plans; archived plans are kept. */
+export const studyPlanLimit = 100;
+export const manualAcademicItemLimit = 2_000;
+export const userFoodLimit = 300;
+export const userProgramLimit = 50;
+export const userExerciseLimit = 500;
 const percent = (max: number) => z.number().finite().min(0).max(max).transform(value => Math.round(value * 10) / 10);
 /** Largest share an assessment can have inside a group (Canvas uses points possible). */
 export const groupedWeightMax = 10000;
