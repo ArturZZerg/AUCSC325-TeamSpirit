@@ -135,7 +135,7 @@ describe('Canvas token connection over HTTP', () => {
   const prisma = {
     $transaction: jest.fn(), $queryRaw: jest.fn(), session: { findUnique: jest.fn() },
     canvasConnection: { findUnique: jest.fn(), upsert: jest.fn(), update: jest.fn(), updateMany: jest.fn(), deleteMany: jest.fn() },
-    course: { upsert: jest.fn(), findMany: jest.fn(), updateMany: jest.fn() }, academicItem: { upsert: jest.fn(), findMany: jest.fn(), delete: jest.fn() },
+    course: { upsert: jest.fn(), findMany: jest.fn(), updateMany: jest.fn() }, academicItem: { createMany: jest.fn(), update: jest.fn(), findMany: jest.fn(), delete: jest.fn() },
     user: { findUnique: jest.fn() }, reminder: { deleteMany: jest.fn() },
   };
   const reminders = { lockAcademicReminders: jest.fn(), reconcileAcademicItem: jest.fn(), lockAcademicItem: jest.fn() };
@@ -190,13 +190,26 @@ describe('Canvas token connection over HTTP', () => {
   });
   it('syncs live records under the canvas source and repeats idempotently', async () => {
     await auth(request(app.getHttpServer()).post('/canvas/connect')).send({ baseUrl: origin, accessToken: token }).expect(201);
-    for (let run = 0; run < 2; run += 1) {
-      const response = await auth(request(app.getHttpServer()).post('/canvas/sync')).expect(201);
-      expect(response.body).toMatchObject({ coursesUpdated: 1, academicItemsUpdated: 1, status: 'succeeded' });
-    }
+    const sync = async () => expect((await auth(request(app.getHttpServer()).post('/canvas/sync')).expect(201)).body)
+      .toMatchObject({ coursesUpdated: 1, academicItemsUpdated: 1, status: 'succeeded' });
+    await sync();
+    expect(prisma.academicItem.createMany).toHaveBeenCalledTimes(1);
+    const [created] = prisma.academicItem.createMany.mock.calls[0][0].data;
+    expect(created).toMatchObject({ userId: id, source: canvasSource, externalId: '11', courseId: 'course-id', title: 'Essay' });
+    // Stored now: an unchanged second sync writes no coursework (#193).
+    const row = { id: 'item-11', ...created };
+    prisma.academicItem.findMany.mockImplementation(async ({ where }: { where: { source?: string } }) => where.source ? [row] : []);
+    await sync();
     expect(prisma.course.upsert).toHaveBeenCalledTimes(2);
-    for (const [call] of prisma.academicItem.upsert.mock.calls)
-      expect(call.where).toEqual({ userId_source_externalId: { userId: id, source: canvasSource, externalId: '11' } });
+    expect(prisma.academicItem.createMany).toHaveBeenCalledTimes(1);
+    expect(prisma.academicItem.update).not.toHaveBeenCalled();
+    // A changed deadline is written to the stored row.
+    http.deps = { fetch: fakeFetch({ [coursesUrl]: { body: [{ id: 1, name: 'AUCSC 325' }] },
+      [assignmentsUrl(1)]: { body: [{ id: 11, name: 'Essay', due_at: '2026-10-25T05:59:00Z' }] } }), lookup: publicDns };
+    await sync();
+    expect(prisma.academicItem.createMany).toHaveBeenCalledTimes(1);
+    expect(prisma.academicItem.update).toHaveBeenCalledWith({ where: { id: 'item-11' },
+      data: expect.objectContaining({ due: { kind: 'instant', at: '2026-10-25T05:59:00.000Z' } }) });
   });
   it('persists the local Canvas window for Today in an east-of-UTC timezone', async () => {
     await auth(request(app.getHttpServer()).post('/canvas/connect')).send({ baseUrl: origin, accessToken: token }).expect(201);
@@ -240,7 +253,8 @@ describe('Canvas token connection over HTTP', () => {
     events.sync.mockResolvedValue({ status: 'complete', upserted: 2, removed: 0, retainedSaved: 0, issues: [] });
     const response = await auth(request(app.getHttpServer()).post('/canvas/sync')).expect(201);
     expect(response.body).toMatchObject({ academicItemsUpdated: 3, eventsUpdated: 2, status: 'succeeded' });
-    const upserted = prisma.academicItem.upsert.mock.calls.map(([call]) => call.create);
+    const upserted = [...prisma.academicItem.createMany.mock.calls.flatMap(([call]) => call.data),
+      ...prisma.academicItem.update.mock.calls.map(([call]) => call.data)];
     expect(upserted).toEqual(expect.arrayContaining([
       expect.objectContaining({ externalId: 'planner:wiki_page:5', kind: 'planner', title: 'Read chapter 4', submissionState: 'unsubmitted', due: { kind: 'instant', at: soon } }),
       expect.objectContaining({ externalId: 'planner:planner_note:6', kind: 'planner', submissionState: 'submitted' })]));

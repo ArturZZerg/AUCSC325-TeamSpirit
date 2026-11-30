@@ -16,7 +16,7 @@ describe('Canvas HTTP connection and sync boundaries', () => {
   const prisma = {
     $transaction: jest.fn(), $queryRaw: jest.fn(), session: { findUnique: jest.fn() },
     canvasConnection: { findUnique: jest.fn(), upsert: jest.fn(), update: jest.fn(), updateMany: jest.fn(), deleteMany: jest.fn() },
-    course: { upsert: jest.fn(), update: jest.fn() }, academicItem: { upsert: jest.fn(), findMany: jest.fn() },
+    course: { upsert: jest.fn(), update: jest.fn() }, academicItem: { createMany: jest.fn(), update: jest.fn(), findMany: jest.fn() },
   };
   const provider = { fetchAcademicSnapshot: jest.fn() };
   // Fixture syncs never import calendars (ADR 025); this stays unused.
@@ -90,7 +90,7 @@ describe('Canvas HTTP connection and sync boundaries', () => {
     const response = await post('/canvas/sync').expect(503);
     expect(JSON.stringify(response.body)).not.toContain('private-token');
     expect(prisma.canvasConnection.update.mock.calls[0][0].data.lastError).toBe('Canvas source unavailable or invalid');
-    expect(prisma.course.upsert).not.toHaveBeenCalled(); expect(prisma.academicItem.upsert).not.toHaveBeenCalled();
+    expect(prisma.course.upsert).not.toHaveBeenCalled(); expect(prisma.academicItem.createMany).not.toHaveBeenCalled(); expect(prisma.academicItem.update).not.toHaveBeenCalled();
   });
   it('revalidates incomplete normalized batches before persistence', async () => {
     provider.fetchAcademicSnapshot.mockResolvedValue({ status: 'incomplete', courses: [], academicItems: [] });
