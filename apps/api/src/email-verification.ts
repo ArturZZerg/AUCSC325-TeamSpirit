@@ -9,7 +9,7 @@ import { RecoveryRateService } from './auth-recovery/recovery-rate';
 import { createRecoveryCode, recoveryCodeHash, recoveryRecipientHash, sealRecoveryEnvelope, verificationCredentialHash } from './auth-recovery/recovery-secrets';
 import { ZodPipe } from './common';
 import { requestSource, type SourceRequest } from './request-source';
-import { verifyPassword } from './password';
+import { DUMMY_PASSWORD_HASH, verifyPassword } from './password';
 import { PrismaService } from './prisma.service';
 
 const codeMs = 15 * 60_000;
@@ -37,7 +37,9 @@ export class EmailVerificationService {
   async requestCode(input: z.infer<typeof emailVerificationRequestSchema>, source: string): Promise<boolean> {
     const { recipientAllowed } = await this.admit(source, input.email);
     const candidate = await this.prisma.user.findUnique({ where: { email: input.email }, select: { passwordHash: true } });
-    if (!candidate || !await verifyPassword(input.password, candidate.passwordHash)) throw new UnauthorizedException('Invalid email or password');
+    // Always run scrypt, also for an unknown email, so timing doesn't reveal accounts (#231).
+    const passwordValid = await verifyPassword(input.password, candidate?.passwordHash ?? DUMMY_PASSWORD_HASH);
+    if (!candidate || !passwordValid) throw new UnauthorizedException('Invalid email or password');
     return this.prisma.$transaction(async tx => {
       const [user] = await tx.$queryRaw<VerificationUser[]>`SELECT "id", "email", "passwordHash", "emailVerifiedAt" FROM "User" WHERE "email" = ${input.email} FOR UPDATE`;
       if (!user || user.passwordHash !== candidate.passwordHash) throw new UnauthorizedException('Invalid email or password');
@@ -52,7 +54,8 @@ export class EmailVerificationService {
   async confirm(input: z.infer<typeof emailVerificationConfirmSchema>, source: string) {
     this.enabled(); await this.rates.record('verify', source, input.email);
     const candidate = await this.prisma.user.findUnique({ where: { email: input.email }, select: { passwordHash: true } });
-    if (!candidate || !await verifyPassword(input.password, candidate.passwordHash)) throw new BadRequestException('The code or password is invalid. Check them or request a new code.');
+    const passwordValid = await verifyPassword(input.password, candidate?.passwordHash ?? DUMMY_PASSWORD_HASH);
+    if (!candidate || !passwordValid) throw new BadRequestException('The code or password is invalid. Check them or request a new code.');
     await this.prisma.$transaction(async tx => {
       const [user] = await tx.$queryRaw<VerificationUser[]>`SELECT "id", "email", "passwordHash", "emailVerifiedAt" FROM "User" WHERE "email" = ${input.email} FOR UPDATE`;
       const token = user && await tx.emailVerificationToken.findFirst({ where: { userId: user.id,

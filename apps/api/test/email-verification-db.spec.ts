@@ -288,7 +288,13 @@ import { PrismaService } from '../src/prisma.service';
     const confirming = confirm(user.email, code); await arrived;
     const deleting = db.user.delete({ where: { id: user.id } }).then(result => result);
     const completed = deleting.then(() => true), timedOut = new Promise(resolve => setTimeout(() => resolve(false), 1000));
+    const outcome = expect(confirming).rejects.toMatchObject({ status: 400 });
     try { await expect(Promise.race([completed, timedOut])).resolves.toBe(true); }
     finally { release(); await Promise.allSettled([confirming, deleting]); spy.mockRestore(); }
+    // The deleted account fails verification cleanly and leaves nothing behind.
+    await outcome;
+    expect(await db.user.count({ where: { id: user.id } })).toBe(0);
+    expect(await db.emailVerificationToken.count({ where: { userId: user.id } })).toBe(0);
+    expect(await db.session.count({ where: { userId: user.id } })).toBe(0);
   });
 });
