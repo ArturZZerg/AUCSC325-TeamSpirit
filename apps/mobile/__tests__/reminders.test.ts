@@ -1,6 +1,6 @@
 import * as Notifications from 'expo-notifications';
 import { waitFor } from '@testing-library/react-native';
-import { clearScheduledReminders, overviewSchedule, reconcileReminders, type ReminderContext } from '../src/services/reminders';
+import { clearScheduledReminders, maxScheduledNotifications, overviewSchedule, reconcileReminders, type ReminderContext } from '../src/services/reminders';
 import type { Reminder } from '@campusflow/contracts';
 import { readCache } from '../src/services/cache';
 import { useReminderStatus } from '../src/store/reminder-status';
@@ -230,4 +230,31 @@ it('does not carry another account’s persistence warning into a failed reconci
   jest.mocked(readCache).mockRejectedValueOnce(new Error('Current account cache unavailable'));
   await expect(reconcileReminders([reminder], context())).rejects.toThrow('Current account cache unavailable');
   expect(useReminderStatus.getState()).toMatchObject({ accountId: context().accountId, persistenceError: undefined });
+});
+
+describe('device notification cap (#249)', () => {
+  const many = (count: number): Reminder[] => Array.from({ length: count }, (_, index) => ({ ...reminder,
+    id: `20000000-0000-4000-8000-${String(index).padStart(12, '0')}`, fireAt: new Date(Date.parse('2025-03-09T18:00:00Z') + (count - index) * 60_000).toISOString() }));
+  it('schedules only the soonest reminders and stays stable across reconciles', async () => {
+    const reminders = many(maxScheduledNotifications + 15);
+    await reconcileReminders(reminders, context());
+    expect(scheduled).toHaveLength(maxScheduledNotifications);
+    const latestKept = Math.max(...scheduled.map(item => Date.parse(String(item.content.data?.fireAt))));
+    const soonestDropped = Math.min(...reminders.map(item => Date.parse(item.fireAt)).filter(at => !scheduled.some(row => Date.parse(String(row.content.data?.fireAt)) === at)));
+    expect(latestKept).toBeLessThan(soonestDropped);
+    jest.mocked(Notifications.scheduleNotificationAsync).mockClear();
+    await reconcileReminders(reminders, context());
+    expect(Notifications.scheduleNotificationAsync).not.toHaveBeenCalled();
+    expect(Notifications.cancelScheduledNotificationAsync).not.toHaveBeenCalled();
+  });
+  it('schedules a later reminder once an earlier one has fired', async () => {
+    const reminders = many(maxScheduledNotifications + 1);
+    await reconcileReminders(reminders, context());
+    const dropped = reminders.find(item => !scheduled.some(row => row.content.data?.reminderId === item.id))!;
+    const fired = scheduled[0].content.data?.reminderId;
+    scheduled = scheduled.filter(item => item.content.data?.reminderId !== fired);
+    await reconcileReminders(reminders.filter(item => item.id !== fired), context());
+    expect(scheduled).toHaveLength(maxScheduledNotifications);
+    expect(scheduled.some(row => row.content.data?.reminderId === dropped.id)).toBe(true);
+  });
 });

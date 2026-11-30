@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Reminders (#249): the app schedules at most the 60 soonest device
+  notifications. iOS silently dropped anything past 64, and some Android
+  phones failed the whole update past about 500 alarms. Later reminders are
+  scheduled automatically once earlier ones have fired.
+
 - Goals (#246): while a goal is paused, days from the pause on show as paused
   instead of missed, and the streak no longer drops to zero. A weekly target
   that misses its target in a week overlapping the pause is neutral. After
