@@ -126,9 +126,13 @@ actual start in the reader's zone, then UUID. Visibility and saved/included flag
 are unchanged. No mobile files or response DTOs changed; Pranav should use these
 range semantics. Abizer's Canvas work remains isolated.
 
-The current implementation reads visible/category-matching records before pure
-domain filtering, avoiding an incorrect sortAt prefilter. Large datasets may
-need a measured query/index optimization later; this is not pagination.
+Each event stores `sortAt` (start) and `endAt` (a timed event's end, or its
+start when it has none; an all-day event's exclusive end date) as UTC instants,
+all-day dates at UTC midnight. A ranged GET /events and the Today/snapshot read
+(its eight covered days) filter on both columns in SQL, widened by one day so
+no zone's local day is cut off, then apply the exact domain overlap (#185). A
+GET /events without `from`/`through` still reads every visible event; the app
+calls it that way today. This is not pagination.
 
 Continued development adds account-owned `savedReminder` metadata to GET /events
 through `campusEventSchema`. Only the reader's SavedEvent contributes this field;

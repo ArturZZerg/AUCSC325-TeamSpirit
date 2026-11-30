@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Event reads (#185): GET /events with a date range, GET /today and GET
+  /snapshot now ask the database only for events near the requested days instead
+  of loading every campus event (about 5,900) and filtering in memory. A new
+  stored end time keeps multi-day events that started earlier. The snapshot's
+  events now cover only its eight days, as its coverage already said.
+
 - Account limits (#241, #242): creating tasks (10,000), goals (100), classes
   (100), active study plans (100) and manual coursework (2,000) now stops at a
   per-account cap with a clear message, so list and Today reads stay bounded.
