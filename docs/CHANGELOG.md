@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Sign-in privacy (#194): with verified registration, signing up with an
+  email that already has an account returns the same "check your email"
+  response as a new signup, without creating, changing or mailing anything.
+  Open (preview) registration still answers 409.
+
 - App updates: the Linux deploy and a Windows checkout now compute the same
   native fingerprint, so `server-deploy.sh` publishes over-the-air updates
   again (they had been skipped since October). `publish-update.mjs` and
