@@ -12,6 +12,9 @@ import { AuthRateService } from './auth-rate';
 import { requestSource, type SourceRequest } from './request-source';
 
 const SESSION_MS = 30 * 24 * 60 * 60 * 1000;
+// Keep the unknown-account login path on the same password-hashing work factor
+// as a real account. This value is deliberately not a usable account password.
+const DUMMY_PASSWORD_HASH = 'scrypt:BwcHBwcHBwcHBwcHBwcHBw==:JlNGzJItSXKphyiooysJYeVqtkCaJ5UDgc0mNEuAqV0hV05TnSVO0wKP/2uR0XLAEK0s4W1FeMHZ5a2mXZ6fnQ==';
 const updateMeSchema = z.object({ displayName: z.string().min(1).max(100).optional(), timeZone: timeZoneSchema.optional() }).strict();
 
 @Injectable()
@@ -34,7 +37,17 @@ export class AuthService {
         }
         return this.issue(tx, user);
       });
-    } catch(error) { if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') throw new ConflictException('Email already registered'); throw error; }
+    } catch(error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        if (this.registration.mode === 'verified') {
+          // Do not disclose that the address is registered. The response must
+          // match a new verified signup, but never create a second identity.
+          return { verificationRequired: true as const, codeRequested: quota?.recipientAllowed ?? false, expiresInMinutes: 15 as const };
+        }
+        throw new ConflictException('Email already registered');
+      }
+      throw error;
+    }
   }
   async login(input: z.infer<typeof loginRequestSchema>, source = 'unknown') {
     const email = input.email.trim().toLowerCase();
@@ -43,7 +56,8 @@ export class AuthService {
       // Reset/deletion take this same lock before changing credentials or sessions.
       const [user] = await tx.$queryRaw<{ id:string; email:string; displayName:string; timeZone:string; createdAt:Date; passwordHash:string; emailVerifiedAt:Date|null }[]>`
         SELECT "id", "email", "displayName", "timeZone", "createdAt", "passwordHash", "emailVerifiedAt" FROM "User" WHERE "email" = ${email} FOR UPDATE`;
-      if (!user || !await verifyPassword(input.password, user.passwordHash)) return null;
+      const passwordValid = await verifyPassword(input.password, user?.passwordHash ?? DUMMY_PASSWORD_HASH);
+      if (!user || !passwordValid) return null;
       if (this.registration.mode !== 'preview' && !user.emailVerifiedAt) {
         return { verificationRequired: true as const };
       }

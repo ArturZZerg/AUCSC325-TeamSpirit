@@ -98,9 +98,18 @@ import { PrismaService } from '../src/prisma.service';
     await client().post('/auth/login').send({ email: user.email, password }).expect(201, { verificationRequired: true, codeRequested: true, expiresInMinutes: 15 });
     expect(await db.session.count({ where: { userId: user.id } })).toBe(0);
   });
+  it('performs password verification for an unknown login email', async () => {
+    const verify = jest.spyOn(passwords, 'verifyPassword');
+    try {
+      await client().post('/auth/login').send({ email: email(), password }).expect(401);
+      expect(verify).toHaveBeenCalledWith(password, expect.stringMatching(/^scrypt:/));
+    } finally {
+      verify.mockRestore();
+    }
+  });
   it('does not overwrite a pre-registered password or verify an unsolicited code without it', async () => {
     const user = await seed(), originalHash = user.passwordHash, code = await readyCode(user);
-    await signup(user.email).expect(409);
+    await signup(user.email).expect(201, { verificationRequired: true, codeRequested: true, expiresInMinutes: 15 });
     await expect(confirm(user.email, code, 'mailbox-owner-other-password')).rejects.toMatchObject({ status: 400 });
     await client().post('/auth/verification/confirm').send({ email: user.email, code }).expect(400);
     const saved = await db.user.findUniqueOrThrow({ where: { id: user.id } }); expect(saved.passwordHash).toBe(originalHash); expect(saved.emailVerifiedAt).toBeNull();
