@@ -102,7 +102,8 @@ describe('cached Canvas freshness (#189)', () => {
     ['2025-03-09T16:30:00.001Z', 'available'],
     ['2025-03-09T16:30:00.000Z', 'stale'],
     ['2025-03-02T18:00:00.000Z', 'stale'],
-    ['2025-03-09T18:00:00.001Z', 'stale'],
+    ['2025-03-09T18:01:00.000Z', 'available'],
+    ['2025-03-09T18:02:00.001Z', 'stale'],
     [null, 'stale'],
   ])('ages a cached available source with success %s to %s', (lastSuccessfulSyncAt, availability) => {
     const snapshot = snapshotFixture();

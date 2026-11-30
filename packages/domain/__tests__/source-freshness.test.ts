@@ -1,11 +1,12 @@
-import { sourceAvailabilityAt, sourceFreshnessMaxAgeMs } from '../src';
+import { sourceAvailabilityAt, sourceClockSkewMs, sourceFreshnessMaxAgeMs } from '../src';
 
 const now = '2026-03-08T09:30:00.000Z';
 describe('saved source age (#189; ToR 10, 19)', () => {
   it('allows three normal sync intervals and expires exactly at the cutoff', () => {
     expect(sourceFreshnessMaxAgeMs).toBe(90 * 60_000);
     for (const [age, availability] of [[0, 'available'], [sourceFreshnessMaxAgeMs - 1, 'available'],
-      [sourceFreshnessMaxAgeMs, 'stale'], [sourceFreshnessMaxAgeMs + 1, 'stale'], [-1, 'stale']] as const) {
+      [sourceFreshnessMaxAgeMs, 'stale'], [sourceFreshnessMaxAgeMs + 1, 'stale'],
+      [-1, 'available'], [-sourceClockSkewMs, 'available'], [-sourceClockSkewMs - 1, 'stale']] as const) {
       expect(sourceAvailabilityAt({ availability: 'available', lastSuccessfulSyncAt: new Date(Date.parse(now) - age).toISOString() }, now)).toBe(availability);
     }
   });

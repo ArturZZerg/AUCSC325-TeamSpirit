@@ -35,13 +35,15 @@ after a failure), so new assignments appear without a manual sync. See
 `GET /today` and `GET /snapshot` report Canvas as `stale` once the last
 successful sync is **90 minutes old**, allowing three normal sync intervals.
 Age is elapsed UTC time, so DST and the requested plan date do not change the
-cutoff. Exactly 90 minutes, a missing success, or a success ahead of the current
-clock cannot report `available`. A recorded refresh failure remains `unavailable`;
+cutoff. Exactly 90 minutes, a missing success, or a success more than two
+minutes ahead of the current clock (allowed device clock skew) cannot report
+`available`. A recorded refresh failure remains `unavailable`;
 an absent connection remains `notConnected`. Reads keep saved coursework and
 coverage and never contact Canvas or modify the saved successful-sync time.
 Mobile applies the same age rule to cached Today responses and shared snapshots
 used by Today, Planner, Coursework and reviews on read, rerender and resume;
-Today displays a stale-data notice. This does not
+Today displays a stale-data notice, or a first-sync notice when Canvas has never
+synced successfully. This does not
 add a continuous foreground freshness timer or change the response shape.
 
 The private-address check runs again on every connection the API opens to the

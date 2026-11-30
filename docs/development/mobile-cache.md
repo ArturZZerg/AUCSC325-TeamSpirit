@@ -61,7 +61,8 @@ use the newer capture time. Reminder preferences/rescheduling are covered by
 Canvas freshness is reevaluated when composing an offline plan, after choosing
 between a Today response and a snapshot, and when returning the shared planning
 snapshot used by Planner, Coursework and day/weekly reviews. A cached `available` source becomes
-`stale` at 90 elapsed minutes since its last successful sync; device time never
+`stale` at 90 elapsed minutes since its last successful sync (a success up to two
+minutes ahead of the device clock still counts as fresh); device time never
 upgrades `stale`, `unavailable`, or `notConnected`. The saved capture timestamp,
 source coverage, and plan records stay intact. The rule runs on read, rerender
 and app resume, without a dedicated foreground timer. `offline-today.test.ts`,

@@ -26,7 +26,8 @@ describe('Canvas freshness in persisted Today reads (ToR 9, 10, 19; #189)', () =
     ['2026-03-08T08:00:00.001Z', 'available'],
     ['2026-03-08T08:00:00.000Z', 'stale'],
     ['2026-03-01T09:30:00.000Z', 'stale'],
-    ['2026-03-08T09:30:00.001Z', 'stale'],
+    ['2026-03-08T09:30:00.001Z', 'available'],
+    ['2026-03-08T09:32:00.001Z', 'stale'],
     [null, 'stale'],
   ])('reports a %s successful sync as %s in both endpoints', async (at, availability) => {
     prisma.canvasConnection.findUnique.mockResolvedValue(success(at));

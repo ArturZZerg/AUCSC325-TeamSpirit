@@ -159,7 +159,9 @@ export default function TodayScreen() {
     </View>
 
     {query.data?.sourceStatus.availability === 'unavailable' && <Text style={styles.offline}>Source refresh is unavailable. These are your last saved items.</Text>}
-    {query.data?.sourceStatus.availability === 'stale' && <Text style={styles.offline}>Canvas information may be out of date. These are your last saved items.</Text>}
+    {query.data?.sourceStatus.availability === 'stale' && <Text style={styles.offline}>{query.data.sourceStatus.lastSuccessfulSyncAt
+      ? 'Canvas information may be out of date. These are your last saved items.'
+      : 'Canvas hasn’t finished its first sync yet. Your coursework will appear once it does.'}</Text>}
     <FocusRecoveryCard/>
     <State loading={query.isLoading} error={query.error}/>
 
