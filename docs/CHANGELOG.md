@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Account limits (#241, #242): creating tasks (10,000), goals (100), classes
+  (100), active study plans (100) and manual coursework (2,000) now stops at a
+  per-account cap with a clear message, so list and Today reads stay bounded.
+  Custom foods (300) and gym programs/exercises (50/500) already had caps, but
+  concurrent creates could slip past them; every capped create now counts under
+  a self-conflicting account lock. A retried task save still replays at the cap.
+
 - App updates: the Linux deploy and a Windows checkout now compute the same
   native fingerprint, so `server-deploy.sh` publishes over-the-air updates
   again (they had been skipped since October). `publish-update.mjs` and

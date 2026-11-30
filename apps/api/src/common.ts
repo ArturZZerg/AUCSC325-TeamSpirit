@@ -12,6 +12,13 @@ export async function lockAccountRecords(tx: Prisma.TransactionClient, userId: s
   await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${userId}::uuid FOR KEY SHARE`;
 }
 
+// Serializes creates that check a per-account count (#242). FOR KEY SHARE does not
+// conflict with itself, so two writers could both count below a limit and insert.
+// FOR NO KEY UPDATE does, while still letting unrelated child inserts (KEY SHARE) run.
+export async function lockAccountForLimit(tx: Prisma.TransactionClient, userId: string) {
+  await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${userId}::uuid FOR NO KEY UPDATE`;
+}
+
 export class ZodPipe<T> implements PipeTransform<unknown, T> {
   constructor(private readonly schema: ZodType<T>) {}
   transform(value: unknown, _metadata: ArgumentMetadata): T {

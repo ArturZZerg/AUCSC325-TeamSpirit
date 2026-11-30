@@ -9,8 +9,8 @@ const body = { title: ' Biology ', weekdays: [1, 3], termStart: '2025-03-01', te
   startTime: '09:00', endTime: '10:00', timeZone: 'America/Edmonton', location: 'Room 204', instructor: null, notes: null, color: 'moss' };
 describe('Class timetable HTTP boundaries', () => {
   let app: INestApplication;
-  const prisma = { session: { findUnique: jest.fn() }, $transaction: jest.fn(), classSchedule: {
-    create: jest.fn(), updateMany: jest.fn(), findMany: jest.fn(), findFirstOrThrow: jest.fn(), deleteMany: jest.fn(),
+  const prisma = { session: { findUnique: jest.fn() }, $transaction: jest.fn(), $queryRaw: jest.fn(), classSchedule: {
+    count: jest.fn(), create: jest.fn(), updateMany: jest.fn(), findMany: jest.fn(), findFirstOrThrow: jest.fn(), deleteMany: jest.fn(),
   } };
   const client = () => request(app.getHttpServer()); const auth = { Authorization: 'Bearer class-test' };
   beforeAll(async () => {
@@ -21,6 +21,7 @@ describe('Class timetable HTTP boundaries', () => {
     jest.resetAllMocks();
     prisma.session.findUnique.mockResolvedValue({ revokedAt: null, expiresAt: new Date('2099-01-01'), user: { id: userId, timeZone: 'America/Edmonton' } });
     prisma.$transaction.mockImplementation(async (work: (tx: typeof prisma) => Promise<unknown>) => work(prisma));
+    prisma.$queryRaw.mockResolvedValue([]); prisma.classSchedule.count.mockResolvedValue(0);
     const row = { ...body, title: 'Biology', courseId: null, id, userId, createdAt: new Date('2025-03-01'), updatedAt: new Date('2025-03-01') };
     prisma.classSchedule.create.mockImplementation(({ data }: { data: object }) => ({ ...row, ...data }));
     prisma.classSchedule.findFirstOrThrow.mockResolvedValue(row); prisma.classSchedule.findMany.mockResolvedValue([row]);

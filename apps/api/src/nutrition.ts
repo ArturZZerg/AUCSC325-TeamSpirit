@@ -2,10 +2,10 @@ import { BadRequestException, Body, ConflictException, Controller, Delete, Get, 
 import { createHash } from 'node:crypto';
 import { Prisma, type FoodLogEntry as EntryRow, type NutritionProfile as ProfileRow, type UserFood as FoodRow } from '@prisma/client';
 import { copyMealSchema, dateSchema, nutrientsSchema, diningMenuSchema, foodEntrySchema, foodSchema, foodSearchSchema, nutritionDaySchema, nutritionProfileSchema, nutritionWeekSchema, saveFoodEntrySchema,
-  saveUserFoodSchema, updateFoodEntrySchema, type Food, type NutritionProfileDto, type SaveFoodEntry, type SaveUserFood } from '@campusflow/contracts';
+  saveUserFoodSchema, updateFoodEntrySchema, userFoodLimit, type Food, type NutritionProfileDto, type SaveFoodEntry, type SaveUserFood } from '@campusflow/contracts';
 import { diningVisible, localDateAt, nutritionWeek, roundNutrients, weekBounds, type DiningSetting, type Nutrients } from '@campusflow/domain';
 import { z } from 'zod';
-import { AuthGuard, CurrentUser, RequestUser, ZodPipe, parseUuid } from './common';
+import { AuthGuard, CurrentUser, RequestUser, ZodPipe, lockAccountForLimit, parseUuid } from './common';
 import { searchUsda } from './integrations/food/usda-foods';
 import { dishKey, dishName, estimateDish } from './integrations/dining/dining-dishes';
 import type { ParsedMeal } from './integrations/dining/wagner';
@@ -71,8 +71,11 @@ export class NutritionController {
   }
   @Post('foods') @Header('Cache-Control', 'private, no-store')
   async createFood(@CurrentUser() user: RequestUser, @Body(new ZodPipe(saveUserFoodSchema)) body: SaveUserFood) {
-    if (await this.prisma.userFood.count({ where: { userId: user.id } }) >= 300) throw new BadRequestException('You can keep up to 300 foods.');
-    return ownFood(await this.prisma.userFood.create({ data: { userId: user.id, name: body.name, per100: json(body.per100), portions: json(body.portions) } }));
+    return this.prisma.$transaction(async tx => {
+      await lockAccountForLimit(tx, user.id);
+      if (await tx.userFood.count({ where: { userId: user.id } }) >= userFoodLimit) throw new BadRequestException(`You can keep up to ${userFoodLimit} foods.`);
+      return ownFood(await tx.userFood.create({ data: { userId: user.id, name: body.name, per100: json(body.per100), portions: json(body.portions) } }));
+    });
   }
   @Delete('foods/:id') @Header('Cache-Control', 'private, no-store')
   async deleteFood(@CurrentUser() user: RequestUser, @Param('id', new ZodPipe(parseUuid)) id: string) {

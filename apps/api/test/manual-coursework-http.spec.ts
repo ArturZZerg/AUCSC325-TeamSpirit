@@ -14,7 +14,7 @@ const manual = { id, userId, source: 'manual', externalId: id, title: 'Essay', k
 describe('Manual coursework HTTP boundaries', () => {
   let app: INestApplication; let item = manual;
   const prisma = { $transaction: jest.fn(), $queryRaw: jest.fn(), session: { findUnique: jest.fn() },
-    academicItem: { findFirst: jest.fn(), create: jest.fn(), update: jest.fn(), delete: jest.fn() },
+    academicItem: { count: jest.fn(), findFirst: jest.fn(), create: jest.fn(), update: jest.fn(), delete: jest.fn() },
     course: { findFirst: jest.fn() }, reminder: { deleteMany: jest.fn() } };
   const reminders = { lockAcademicReminders: jest.fn(), lockAcademicItem: jest.fn(), reconcileAcademicItem: jest.fn() };
   const client = () => request(app.getHttpServer());
@@ -25,7 +25,7 @@ describe('Manual coursework HTTP boundaries', () => {
     app = module.createNestApplication(); await app.init();
   });
   beforeEach(() => {
-    jest.resetAllMocks(); item = manual;
+    jest.resetAllMocks(); item = manual; prisma.academicItem.count.mockResolvedValue(0);
     prisma.$transaction.mockImplementation(async (work: (tx: typeof prisma) => Promise<unknown>) => work(prisma));
     prisma.session.findUnique.mockResolvedValue({ revokedAt: null, expiresAt: new Date('2099-01-01'), user: { id: userId, timeZone: 'America/Denver' } });
     prisma.academicItem.findFirst.mockImplementation(async ({ where }: { where: { id: string; userId: string; source?: string } }) => where.id === item.id && where.userId === item.userId && (!where.source || where.source === item.source) ? item : null);

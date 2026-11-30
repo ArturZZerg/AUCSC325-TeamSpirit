@@ -17,7 +17,7 @@ describe('using task template values', () => {
   const prisma = {
     session: { findUnique: jest.fn() },
     $transaction: jest.fn(), $queryRaw: jest.fn(),
-    personalTask: { create: jest.fn(), findFirst: jest.fn() },
+    personalTask: { count: jest.fn(), create: jest.fn(), findFirst: jest.fn() },
     taskCreationRequest: { findUnique: jest.fn(), create: jest.fn() },
     taskTemplate: { update: jest.fn(), deleteMany: jest.fn() },
     reminder: { deleteMany: jest.fn() },
@@ -32,7 +32,7 @@ describe('using task template values', () => {
   beforeEach(() => {
     jest.resetAllMocks(); savedTask = undefined; creation = undefined;
     prisma.$transaction.mockImplementation(async work => work(prisma));
-    prisma.$queryRaw.mockResolvedValue([]);
+    prisma.$queryRaw.mockResolvedValue([]); prisma.personalTask.count.mockResolvedValue(0);
     prisma.session.findUnique.mockResolvedValue({ revokedAt: null, expiresAt: new Date('2099-01-01'),
       user: { id: userId, email: 'student@example.test', displayName: 'Student', timeZone: 'UTC' } });
     prisma.personalTask.create.mockImplementation(async ({ data }) => {

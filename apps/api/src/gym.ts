@@ -4,12 +4,12 @@ import { createHash } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
 import { Prisma, type BodyWeightEntry as BodyWeightRow, type GymEnrollment as EnrollmentRow, type UserExercise as ExerciseRow,
   type UserProgram as ProgramRow, type Workout as WorkoutRow } from '@prisma/client';
-import { bodyWeightEntrySchema, dateSchema, exerciseDetailsSchema, gymEnrollmentSchema, gymImportResultSchema, gymOverviewSchema, gymRecentDays, gymRecentLimit,
+import { bodyWeightEntrySchema, dateSchema, exerciseDetailsSchema, gymEnrollmentSchema, gymImportResultSchema, gymOverviewSchema, gymRecentDays, gymRecentLimit, userExerciseLimit, userProgramLimit,
   programDaySchema, saveBodyWeightSchema, saveGymEnrollmentSchema, saveUserExerciseSchema, saveUserProgramSchema, saveWorkoutSchema, userExerciseSchema,
   userProgramSchema, workoutSchema, saveGymOpeningHoursSchema, type SaveGymEnrollment, type SaveUserExercise, type SaveUserProgram, type SaveWorkout } from '@campusflow/contracts';
 import { findLibraryExercise, localDateAt, resolveExercise, resolveProgram, type GymExercise, type TrainingProgram } from '@campusflow/domain';
 import { z } from 'zod';
-import { AuthGuard, CurrentUser, RequestUser, ZodPipe, lockAccountRecords, parseUuid } from './common';
+import { AuthGuard, CurrentUser, RequestUser, ZodPipe, lockAccountForLimit, lockAccountRecords, parseUuid } from './common';
 import { readDataFile } from './data-files';
 import { parseOpenGym } from './integrations/opengym/opengym-import';
 import { PrismaService } from './prisma.service';
@@ -108,9 +108,9 @@ export class GymController {
   @Post('programs') @Header('Cache-Control', 'private, no-store')
   async createProgram(@CurrentUser() user: RequestUser, @Body(new ZodPipe(saveUserProgramSchema)) body: SaveUserProgram) {
     return this.prisma.$transaction(async tx => {
-      await lockAccountRecords(tx, user.id);
+      await lockAccountForLimit(tx, user.id);
       this.checkProgram(body, (await this.owned(tx, user.id)).exercises);
-      if (await tx.userProgram.count({ where: { userId: user.id } }) >= 50) throw new BadRequestException('You can keep up to 50 programs.');
+      if (await tx.userProgram.count({ where: { userId: user.id } }) >= userProgramLimit) throw new BadRequestException(`You can keep up to ${userProgramLimit} programs.`);
       return programDto(await tx.userProgram.create({ data: { userId: user.id, name: body.name, days: json(body.days) } }));
     });
   }
@@ -139,8 +139,8 @@ export class GymController {
   async createExercise(@CurrentUser() user: RequestUser, @Body(new ZodPipe(saveUserExerciseSchema)) body: SaveUserExercise) {
     if (body.mediaId && !findLibraryExercise(body.mediaId)) throw new BadRequestException('Choose a picture from the exercise library.');
     return this.prisma.$transaction(async tx => {
-      await lockAccountRecords(tx, user.id);
-      if (await tx.userExercise.count({ where: { userId: user.id } }) >= 500) throw new BadRequestException('You can keep up to 500 exercises.');
+      await lockAccountForLimit(tx, user.id);
+      if (await tx.userExercise.count({ where: { userId: user.id } }) >= userExerciseLimit) throw new BadRequestException(`You can keep up to ${userExerciseLimit} exercises.`);
       return exerciseDto(await tx.userExercise.create({ data: { userId: user.id, ...body } }));
     });
   }
