@@ -31,7 +31,8 @@
     "dev:mobile": "npm run build:shared && npm run start -w @campusflow/mobile",
     "schema:manifest": "node scripts/schema-manifest.mjs",
     "db:generate": "npm run prisma:generate -w @campusflow/api",
-    "db:migrate": "npm run prisma:migrate -w @campusflow/api"
+    "db:migrate": "npm run prisma:migrate -w @campusflow/api",
+    "test:db": "node scripts/test-database.mjs"
   },
   "devDependencies": {
     "@eslint/js": "9.39.1",
