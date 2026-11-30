@@ -19,6 +19,12 @@
   idle time is not counted; a workout with no ticked sets is dropped. A save
   that fails keeps the workout on the device for a manual Finish.
 
+- Settings → Active sessions lists where the account is signed in (start and
+  expiry only; tokens never leave the API). Revoke one device, or sign out
+  everywhere after a confirmation. New `GET /auth/sessions`,
+  `DELETE /auth/sessions/:id` (404 for a session that is not yours or no
+  longer active) and `POST /auth/sessions/revoke-all`.
+
 - Task templates (ADR 027): save a reusable title, description, estimate and
   up to 30 steps from Tasks → Add template, then use, edit, duplicate or delete
   it under View templates. Using a template opens the task editor prefilled for

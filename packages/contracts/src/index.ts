@@ -41,6 +41,10 @@ export const passwordRecoveryCapabilitySchema = z.object({ available: z.boolean(
 export const passwordRecoveryAcceptedSchema = z.object({ accepted: z.literal(true) }).strict();
 export const passwordResetResultSchema = z.object({ reset: z.literal(true) }).strict();
 export const sessionSchema = z.object({ accessToken: z.string().min(1), expiresAt: instantSchema, user: userSchema });
+/** Public metadata for an authenticated session; bearer tokens are never returned. */
+export const accountSessionSchema = z.object({ id: idSchema, createdAt: instantSchema, expiresAt: instantSchema, current: z.boolean() }).strict();
+export const accountSessionsSchema = z.object({ sessions: z.array(accountSessionSchema) }).strict();
+export const accountSessionRevokedSchema = z.object({ revoked: z.literal(true) }).strict();
 export const verificationRequiredSchema = z.object({ verificationRequired: z.literal(true), codeRequested: z.boolean(), expiresInMinutes: z.literal(15) }).strict();
 export const authResultSchema = z.union([sessionSchema.strict(), verificationRequiredSchema]);
 export const authCapabilitySchema = z.object({ registration: z.enum(['preview', 'verified', 'closed']), verificationAvailable: z.boolean() }).strict();
@@ -253,6 +257,7 @@ export const offlineSnapshotSchema = z.object({
 export const todayQuerySchema = z.object({ date: dateSchema.optional() });
 
 export type User = z.infer<typeof userSchema>; export type PersonalTask = z.infer<typeof personalTaskSchema>; export type Goal = z.infer<typeof goalSchema>; export type GoalCompletion = z.infer<typeof goalCompletionSchema>; export type AcademicItem = z.infer<typeof academicItemSchema>; export type Event = z.infer<typeof eventSchema>; export type Reminder = z.infer<typeof reminderSchema>; export type DailyPlanItem = z.infer<typeof dailyPlanItemSchema>; export type TodayResponse = z.infer<typeof todayResponseSchema>; export type OfflineSnapshot = z.infer<typeof offlineSnapshotSchema>;
+export type AccountSession = z.infer<typeof accountSessionSchema>;
 
 export type TaskCompletion = z.infer<typeof taskCompletionSchema>;
 export type SnapshotCoverage = z.infer<typeof snapshotCoverageSchema>;
