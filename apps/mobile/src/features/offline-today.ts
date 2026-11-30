@@ -1,8 +1,9 @@
-import { composeToday, type TodayInput } from '@campusflow/domain';
+import { composeToday, sourceAvailabilityAt, type TodayInput } from '@campusflow/domain';
 import { dateSchema, manualAcademicSource, offlineSnapshotSchema, todayResponseSchema, type OfflineSnapshot, type TodayResponse } from '@campusflow/contracts';
 
 /** Wire/domain mapping belongs to the consuming app, not either shared package. */
 function domainInput(snapshot: OfflineSnapshot, date: string, now: string): TodayInput {
+  const inactiveCourses = new Set(snapshot.courses.filter(course => !course.active).map(course => course.id));
   return {
     date, now, timeZone: snapshot.timeZone,
     personalTasks: snapshot.personalTasks.map(task => ({
@@ -13,6 +14,7 @@ function domainInput(snapshot: OfflineSnapshot, date: string, now: string): Toda
       completedOccurrenceKeys: snapshot.taskCompletions.filter(row => row.taskId === task.id).map(row => row.occurrenceKey),
     })),
     academicItems: snapshot.academicItems.map(item => ({ id: item.id, title: item.title, due: item.due ?? undefined,
+      courseActive: !item.courseId || !inactiveCourses.has(item.courseId),
       submissionState: item.source === manualAcademicSource ? undefined : item.submissionState ?? undefined,
       completed: item.source === manualAcademicSource && item.submissionState === 'submitted', mainGoalDate: item.mainGoalDate ?? undefined })),
     goals: snapshot.goals.map(goal => ({ id: goal.id, title: goal.title, schedule: goal.schedule, timeZone: goal.timeZone,
@@ -41,7 +43,7 @@ export function composeOfflineToday(value: unknown, accountId: string, timeZone:
         ? ['complete', 'skip', 'snooze', 'open'] : ['open'],
   });
   return todayResponseSchema.parse({ date, timeZone, generatedAt: snapshot.capturedAt,
-    sourceStatus: snapshot.sourceStatus, items: plan.items.map(itemDto), upcoming: plan.upcoming.map(itemDto),
+    sourceStatus: { ...snapshot.sourceStatus, availability: sourceAvailabilityAt(snapshot.sourceStatus, now) }, items: plan.items.map(itemDto), upcoming: plan.upcoming.map(itemDto),
     campusEvents: plan.campusEvents.map(event => events.get(event.id)),
   });
 }

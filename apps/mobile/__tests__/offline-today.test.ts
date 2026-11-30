@@ -12,6 +12,19 @@ describe('snapshot plan composition (ToR 4, 10, 19)', () => {
     const plan = composeOfflineToday(snapshot, accountId, zone, '2025-03-09', now)!;
     expect(plan.items.find(item => item.entityId === id)).toMatchObject({ state: 'completed', allowedActions: ['open'] });
   });
+  it('leaves out coursework from courses the cached snapshot marks inactive (issue #182)', () => {
+    const snapshot = snapshotFixture();
+    const ended = '70000000-0000-4000-8000-000000000001', current = '70000000-0000-4000-8000-000000000002';
+    snapshot.courses = [{ id: ended, externalId: '1', name: 'Last term', code: null, active: false },
+      { id: current, externalId: '2', name: 'This term', code: null, active: true }];
+    const item = (id: string, courseId: string | null) => ({ id, courseId, title: id, kind: 'assignment' as const, source: 'canvas', externalId: id,
+      due: { kind: 'date' as const, date: '2025-01-15' }, submissionState: 'missing' as const, mainGoalDate: null, updatedAt: now });
+    snapshot.academicItems = [item('50000000-0000-4000-8000-000000000001', ended), item('50000000-0000-4000-8000-000000000002', current),
+      item('50000000-0000-4000-8000-000000000003', null)];
+    const plan = composeOfflineToday(snapshot, accountId, zone, '2025-03-09', now)!;
+    expect(plan.items.filter(row => row.kind === 'academic').map(row => row.entityId).sort())
+      .toEqual(['50000000-0000-4000-8000-000000000002', '50000000-0000-4000-8000-000000000003']);
+  });
   it('shifts recurrence wall times across DST and preserves occurrence completion/actions', () => {
     const plan = composeOfflineToday(snapshotFixture(), accountId, zone, '2025-03-09', now)!;
     expect(plan.items.find(item => item.entityId === taskId)).toMatchObject({
@@ -82,4 +95,29 @@ it('recomposes Tokyo occurrences across goal midnight without changing snapshot 
     occurrenceKey: '2026-10-05', state: 'completed', completedAt: '2026-10-04T15:01:00Z', createdAt: '2026-10-04T15:01:00Z' }];
   expect(composeOfflineToday(snapshot, accountId, zone, '2026-10-04', '2026-10-04T18:00:00Z')!.items[0])
     .toMatchObject({ occurrenceKey: '2026-10-05', state: 'completed' });
+});
+
+describe('cached Canvas freshness (#189)', () => {
+  it.each([
+    ['2025-03-09T16:30:00.001Z', 'available'],
+    ['2025-03-09T16:30:00.000Z', 'stale'],
+    ['2025-03-02T18:00:00.000Z', 'stale'],
+    ['2025-03-09T18:01:00.000Z', 'available'],
+    ['2025-03-09T18:02:00.001Z', 'stale'],
+    [null, 'stale'],
+  ])('ages a cached available source with success %s to %s', (lastSuccessfulSyncAt, availability) => {
+    const snapshot = snapshotFixture();
+    snapshot.sourceStatus = { ...snapshot.sourceStatus, availability: 'available', lastSuccessfulSyncAt };
+    const before = JSON.stringify(snapshot);
+    const plan = composeOfflineToday(snapshot, accountId, zone, '2025-03-09', now)!;
+    expect(plan.sourceStatus).toEqual({ ...snapshot.sourceStatus, availability });
+    expect(plan.generatedAt).toBe(snapshot.capturedAt);
+    expect(plan.items.some(item => item.entityId === taskId)).toBe(true);
+    expect(JSON.stringify(snapshot)).toBe(before);
+  });
+  it.each(['stale', 'unavailable', 'notConnected'] as const)('does not upgrade cached %s status from the device clock', availability => {
+    const snapshot = snapshotFixture();
+    snapshot.sourceStatus = { ...snapshot.sourceStatus, availability, lastSuccessfulSyncAt: now };
+    expect(composeOfflineToday(snapshot, accountId, zone, '2025-03-09', now)!.sourceStatus).toEqual(snapshot.sourceStatus);
+  });
 });

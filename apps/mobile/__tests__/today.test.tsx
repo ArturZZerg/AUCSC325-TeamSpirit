@@ -246,18 +246,18 @@ describe('Today occurrence controls (ToR 3.4, 4, 5, 7)', () => {
     expect(item.due).toEqual(task.due);
   });
 
-  it('snoozes a goal with its timezone-specific occurrence', async () => {
+  it('snoozes a goal without sending an occurrence identity', async () => {
     show([goal]); render(<TodayScreen/>);
     fireEvent.press(screen.getByRole('button', { name: 'Snooze 1 hour' }));
     await waitFor(() => expect(mutate).toHaveBeenCalledWith({ path: `/goals/${goal.entityId}/snooze`,
-      body: { until: '2026-10-03T19:00:00.000Z', occurrenceKey: '2026-10-02' } }));
+      body: { until: '2026-10-03T19:00:00.000Z' } }));
   });
 
-  it('refuses to invent a missing goal occurrence for snooze', async () => {
+  it('snoozes a goal without requiring an occurrence identity', async () => {
     show([{ ...goal, occurrenceKey: null }]); render(<TodayScreen/>);
     fireEvent.press(screen.getByRole('button', { name: 'Snooze 1 hour' }));
-    await screen.findByText('Refresh your plan before changing this goal.');
-    expect(mutate).not.toHaveBeenCalled();
+    await waitFor(() => expect(mutate).toHaveBeenCalledWith({ path: `/goals/${goal.entityId}/snooze`,
+      body: { until: '2026-10-03T19:00:00.000Z' } }));
   });
 
   it('rechecks the current day if midnight passes after rendering a selected plan', async () => {
@@ -312,4 +312,23 @@ describe('Today occurrence controls (ToR 3.4, 4, 5, 7)', () => {
     expect(refetch).toHaveBeenCalledTimes(1);
     expect(mutate).not.toHaveBeenCalled();
   });
+});
+
+it('warns when Canvas data has aged while retaining saved work (#189)', () => {
+  const data = plan([task]);
+  data.sourceStatus = { availability: 'stale', lastSuccessfulSyncAt: '2026-09-03T12:00:00Z', coveredFrom: null, coveredThrough: null };
+  show([task], { data });
+  render(<TodayScreen/>);
+  expect(screen.getByText('Buy groceries')).toBeOnTheScreen();
+  expect(screen.getByText('Canvas information may be out of date. These are your last saved items.')).toBeOnTheScreen();
+  expect(mutate).not.toHaveBeenCalled();
+});
+
+it('explains a connection that has not finished its first Canvas sync (#189)', () => {
+  const data = plan([task]);
+  data.sourceStatus = { availability: 'stale', lastSuccessfulSyncAt: null, coveredFrom: null, coveredThrough: null };
+  show([task], { data });
+  render(<TodayScreen/>);
+  expect(screen.getByText('Canvas hasn’t finished its first sync yet. Your coursework will appear once it does.')).toBeOnTheScreen();
+  expect(screen.queryByText('Canvas information may be out of date. These are your last saved items.')).toBeNull();
 });

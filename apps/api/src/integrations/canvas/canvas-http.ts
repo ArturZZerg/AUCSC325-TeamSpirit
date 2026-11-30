@@ -39,6 +39,34 @@ export interface CanvasHttpDeps { fetch: typeof fetch; lookup: Lookup }
 const defaultDeps: CanvasHttpDeps = { fetch: pinnedFetch(), lookup: host => dnsLookup(host, { all: true, verbatim: true }) };
 /** A request that never got a response; a host that turned private is an invalid address. */
 const failedRequest = (error: unknown) => new CanvasRequestError(error instanceof BlockedAddressError ? 'invalid-url' : 'unreachable');
+/**
+ * Bounds one Canvas page in memory (#192). Pages are read one at a time and
+ * assignments carry their full description HTML, so a legitimate 100-row page
+ * can pass 1 MiB; 16 MiB stops abuse without failing real course data.
+ */
+export const maxCanvasJsonBytes = 16 * 1024 * 1024;
+
+async function readJsonResponse(response: Response): Promise<unknown> {
+  const declaredLength = Number(response.headers.get('content-length') ?? '');
+  if (Number.isFinite(declaredLength) && declaredLength > maxCanvasJsonBytes) throw new Error('Canvas response too large');
+  if (!response.body) throw new Error('Canvas response has no body');
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > maxCanvasJsonBytes) throw new Error('Canvas response too large');
+      chunks.push(value);
+    }
+    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)));
+  } finally {
+    await reader.cancel().catch(() => undefined);
+    reader.releaseLock();
+  }
+}
 
 async function assertPublicHost(origin: string, lookup: Lookup) {
   let addresses: { address: string; family: number }[];
@@ -114,12 +142,7 @@ export class CanvasHttpClient {
   /** Replaced in tests; production uses global fetch and system DNS. */
   deps: CanvasHttpDeps = defaultDeps;
 
-  private async getPages<T>(origin: string, token: string, path: string, schema: z.ZodType<T>, signal: AbortSignal, limit: number): Promise<T[] | 'forbidden'> {
-    const pages = await this.getAllPages(origin, token, path, schema, signal, limit);
-    return pages === 'forbidden' ? pages : pages.rows;
-  }
-
-  /** Like getPages, also saying whether the listing was read to its end without being cut off. */
+  /** Reads a paged listing, saying whether it was read to its end without being cut off. */
   private async getAllPages<T>(origin: string, token: string, path: string, schema: z.ZodType<T>, signal: AbortSignal, limit: number): Promise<{ rows: T[]; complete: boolean } | 'forbidden'> {
     const results: T[] = [];
     let skipped = false;
@@ -133,7 +156,8 @@ export class CanvasHttpClient {
       // Course tabs can be hidden from students; that course is imported without coursework.
       if (response.status === 403 || response.status === 404) return 'forbidden';
       if (!response.ok) throw new CanvasRequestError('unreachable');
-      const body: unknown = await response.json().catch(() => { throw new CanvasRequestError('invalid-response'); });
+      let body: unknown;
+      try { body = await readJsonResponse(response); } catch { throw new CanvasRequestError('invalid-response'); }
       const parsed = z.array(z.unknown()).safeParse(body);
       if (!parsed.success) throw new CanvasRequestError('invalid-response');
       for (const entry of parsed.data) { const item = schema.safeParse(entry); if (item.success) results.push(item.data); else skipped = true; }
@@ -153,7 +177,7 @@ export class CanvasHttpClient {
     } catch (error) { throw failedRequest(error); }
     if (response.status === 401 || response.status === 403) throw new CanvasRequestError('unauthorized');
     if (!response.ok) throw new CanvasRequestError(response.status === 404 ? 'invalid-url' : 'unreachable');
-    const user = userSchema.safeParse(await response.json().catch(() => null));
+    const user = userSchema.safeParse(await readJsonResponse(response).catch(() => null));
     if (!user.success) throw new CanvasRequestError('invalid-url');
     return { origin, userId: String(user.data.id) };
   }
@@ -201,15 +225,16 @@ export class CanvasHttpClient {
   }
 
   /**
-   * Active courses and their assignments with the current user's submission state, plus assignment groups for grades.
+   * Active courses and their assignments with the current user's submission state, plus assignment groups for grades,
+   * and whether the course listing was read in full (so a course missing from it has ended).
    * With a `window`, also the student's planner to-dos and course calendar events in it (ADR 025).
    */
   async fetchAcademicSnapshot(baseUrl: string, token: string, signal: AbortSignal, window?: EventCoverage): Promise<AcademicSnapshot> {
     const origin = canvasOrigin(baseUrl);
     await assertPublicHost(origin, this.deps.lookup);
-    const courses = await this.getPages(origin, token, '/api/v1/courses?enrollment_state=active&per_page=100', courseSchema, signal, maxCourses);
-    if (courses === 'forbidden') throw new CanvasRequestError('unauthorized');
-    const visible = courses.filter(course => course.name?.trim() && !course.access_restricted_by_date && course.workflow_state !== 'deleted');
+    const listing = await this.getAllPages(origin, token, '/api/v1/courses?enrollment_state=active&per_page=100', courseSchema, signal, maxCourses);
+    if (listing === 'forbidden') throw new CanvasRequestError('unauthorized');
+    const visible = listing.rows.filter(course => course.name?.trim() && !course.access_restricted_by_date && course.workflow_state !== 'deleted');
     const assignments = new Map<number, z.infer<typeof assignmentSchema>[]>();
     const groups = new Map<number, z.infer<typeof groupSchema>[]>();
     // A course counts as complete only when its assignments and groups were all read (ADR 024).
@@ -260,7 +285,7 @@ export class CanvasHttpClient {
         assignment_groups: (groups.get(course.id) ?? []).map(group => ({ id: group.id, name: clip(group.name!.trim(), 240), group_weight: finite(group.group_weight) })),
         complete: complete.has(course.id),
         ...(extra && { planner_items: extra.planner.get(course.id) ?? [], coursework_complete: courseworkComplete.has(course.id) }),
-      })), ...(extra && { planner_window: extra.plannerWindow, calendar: extra.calendar }) });
+      })), courses_complete: listing.complete, ...(extra && { planner_window: extra.plannerWindow, calendar: extra.calendar }) });
     } catch { throw new CanvasRequestError('invalid-response'); }
   }
 }
