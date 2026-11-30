@@ -110,6 +110,27 @@ describe('task and goal state request validation (ToR sections 5 and 7)', () => 
     expect(prisma.personalTask.update).not.toHaveBeenCalled();
   });
 
+  it('still edits a legacy repeating task that already has a reminder', async () => {
+    const reminder = { kind: 'instant', at: '2030-03-09T18:00:00Z' };
+    prisma.personalTask.findFirst.mockResolvedValueOnce({ ...task, reminder });
+    prisma.personalTask.update.mockResolvedValueOnce({ ...task, reminder, title: 'Renamed' });
+    const response = await patch(`/tasks/${recordId}`).send({ title: 'Renamed' }).expect(200);
+    expect(response.body.title).toBe('Renamed');
+    expect(prisma.personalTask.update).toHaveBeenCalled();
+  });
+
+  it('rejects adding a reminder to an existing repeating task', async () => {
+    prisma.personalTask.findFirst.mockResolvedValueOnce({ ...task, reminder: null });
+    await patch(`/tasks/${recordId}`).send({ reminder: { kind: 'instant', at: '2030-03-09T18:00:00Z' } }).expect(400);
+    expect(prisma.personalTask.update).not.toHaveBeenCalled();
+  });
+
+  it('rejects an occurrence date for goal snooze without changing the goal', async () => {
+    await post(`/goals/${recordId}/snooze`).send({ until: '2030-03-09T18:00:00Z', occurrenceKey: '2026-09-27' }).expect(400);
+    expect(prisma.goal.update).not.toHaveBeenCalled();
+    expect(prisma.reminder.updateMany).not.toHaveBeenCalled();
+  });
+
   it('rejects an omitted pause state without changing the goal', async () => {
     await post(`/goals/${recordId}/pause`).send({}).expect(400);
     expect(prisma.goal.update).not.toHaveBeenCalled();

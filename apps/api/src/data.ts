@@ -95,8 +95,14 @@ const taskTiming = (task: { recurrence: unknown; due: unknown; scheduled: unknow
 function validateTaskAnchor(task: { recurrence?: unknown; due?: unknown; scheduled?: unknown }): void {
   if (task.recurrence && !task.due && !task.scheduled) throw new BadRequestException('Recurring tasks require a scheduled date or deadline');
 }
-function validateTaskReminder(recurrence: unknown, reminder: unknown): void {
-  if (recurrence && reminder != null) throw new BadRequestException('Repeating tasks cannot have reminders. Use a one-time task for a reminder.');
+/**
+ * Repeating tasks cannot carry a reminder (#184). Only a request that creates the
+ * combination is refused, so legacy repeating tasks with a stored reminder stay
+ * editable and their reminder stays clearable.
+ */
+function validateTaskReminder(change: { recurrence?: unknown; reminder?: unknown }, result: { recurrence: unknown; reminder: unknown }): void {
+  if ((change.reminder != null && result.recurrence) || (change.recurrence != null && result.reminder != null))
+    throw new BadRequestException('Repeating tasks cannot have reminders. Use a one-time task for a reminder.');
 }
 
 const taskTemplateDto = (template: TaskTemplate) => taskTemplateSchema.parse({
@@ -156,7 +162,7 @@ const taskTemplateDto = (template: TaskTemplate) => taskTemplateSchema.parse({
 
   @Post() async create(@CurrentUser() u: RequestUser, @Body(new ZodPipe(createPersonalTaskRequestSchema)) b: z.infer<typeof createPersonalTaskRequestSchema>) {
     validateTaskAnchor(b);
-    validateTaskReminder(b.recurrence, b.reminder);
+    validateTaskReminder(b, { recurrence: b.recurrence, reminder: b.reminder });
     if (b.recurrence && b.checklist?.length) throw new BadRequestException('Repeating tasks can’t have steps. Add steps to a one-time task.');
     if (b.checklist && new Set(b.checklist.map(step => step.id)).size !== b.checklist.length) throw new BadRequestException('Checklist step IDs must be unique.');
     // Zod normalizes nested object field order. Defaults/nulls match persisted
@@ -206,8 +212,7 @@ const taskTemplateDto = (template: TaskTemplate) => taskTemplateSchema.parse({
       await ownedCourseId(tx, u.id, b.courseId);
       if (b.recurrence && checklistOf(existing).length) throw new BadRequestException('Remove this task’s steps before making it repeat.');
       const recurrence = b.recurrence === undefined ? existing.recurrence : b.recurrence;
-      const reminder = b.reminder === undefined ? existing.reminder : b.reminder;
-      validateTaskReminder(recurrence, reminder);
+      validateTaskReminder(b, { recurrence, reminder: b.reminder === undefined ? existing.reminder : b.reminder });
       if (existing.completedAt && !existing.recurrence && recurrence) throw new BadRequestException('Undo completion before making this task repeat');
       validateTaskAnchor({ recurrence,
         due: b.due === undefined ? existing.due : b.due, scheduled: b.scheduled === undefined ? existing.scheduled : b.scheduled });
@@ -543,8 +548,12 @@ const taskTemplateDto = (template: TaskTemplate) => taskTemplateSchema.parse({
    @Param('id', new ZodPipe(parseUuid)) id: string, @Body(new ZodPipe(setMainGoalSchema)) b: z.infer<typeof setMainGoalSchema>) {
    return this.prisma.$transaction(async tx => {
      await lockMainGoalAccount(tx, u.id);
+     await this.reminders.lockAcademicItem(u.id, id, tx);
      const owned = await tx.academicItem.findFirst({ where: { id, userId: u.id } });
      if (!owned) throw new NotFoundException('Academic item not found');
+     if (b.date && (owned.submissionState === 'submitted' || owned.submissionState === 'graded')) {
+       throw new BadRequestException('Submitted or graded coursework cannot be a Main Goal.');
+     }
      if (b.date) await clearMainGoal(tx, u.id, b.date);
      const item = await tx.academicItem.update({ where: { id }, data: { mainGoalDate: b.date } });
      return academicItemSchema.parse({ ...item, updatedAt: toIso(item.updatedAt) });
