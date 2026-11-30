@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto';
 import request from 'supertest';
 import { AuthGuard } from '../src/common';
 import { CanvasController, CanvasService, canvasRateLimits, canvasSource } from '../src/canvas';
-import { CanvasHttpClient, CanvasRequestError, canvasOrigin } from '../src/integrations/canvas/canvas-http';
+import { CanvasHttpClient, CanvasRequestError, canvasOrigin, maxCanvasJsonBytes } from '../src/integrations/canvas/canvas-http';
 import { CanvasProvider } from '../src/integrations/canvas/canvas-provider';
 import { canvasTokenKey, openCanvasToken, sealCanvasToken } from '../src/integrations/canvas/canvas-token';
 import { ReminderService } from '../src/data';
@@ -96,9 +96,23 @@ describe('Canvas HTTP client', () => {
     expect(snapshot.courses).toHaveLength(1);
   });
   it('rejects oversized Canvas JSON responses before parsing them', async () => {
-    const oversizedCourseName = 'x'.repeat(1024 * 1024);
+    const oversizedCourseName = 'x'.repeat(maxCanvasJsonBytes);
     await expect(client({ [coursesUrl]: { body: [{ id: 1, name: oversizedCourseName }] } })
       .fetchAcademicSnapshot(origin, token, signal)).rejects.toMatchObject({ kind: 'invalid-response' });
+  });
+  it('still imports a large but legitimate page of assignment descriptions (#192)', async () => {
+    // 100 assignments with ~20 KB of instructions each is about 2 MB, over the old 1 MiB cap.
+    const description = `<p>${'Instructions. '.repeat(1500)}</p>`;
+    const assignments = Array.from({ length: 100 }, (_, i) => ({ id: 100 + i, name: `Lab ${i}`, description, submission: null }));
+    expect(JSON.stringify(assignments).length).toBeGreaterThan(2 * 1024 * 1024);
+    const snapshot = await client({ [coursesUrl]: { body: [{ id: 1, name: 'Labs' }] }, [assignmentsUrl(1)]: { body: assignments } })
+      .fetchAcademicSnapshot(origin, token, signal);
+    expect(snapshot.academicItems).toHaveLength(100);
+  });
+  it('refuses a response whose declared length is over the cap without reading it', async () => {
+    const http = Object.assign(new CanvasHttpClient(), { deps: { lookup: publicDns, fetch: (async () => new Response('[]',
+      { status: 200, headers: { 'Content-Length': String(maxCanvasJsonBytes + 1) } })) as unknown as typeof fetch } });
+    await expect(http.fetchAcademicSnapshot(origin, token, signal)).rejects.toMatchObject({ kind: 'invalid-response' });
   });
   it('reports a rejected token and a host that resolves to a private address', async () => {
     await expect(client({ [`${origin}/api/v1/users/self`]: { status: 401, body: {} } }).verify(origin, token, signal)).rejects.toMatchObject({ kind: 'unauthorized' });

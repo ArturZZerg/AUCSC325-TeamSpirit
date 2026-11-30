@@ -39,11 +39,16 @@ export interface CanvasHttpDeps { fetch: typeof fetch; lookup: Lookup }
 const defaultDeps: CanvasHttpDeps = { fetch: pinnedFetch(), lookup: host => dnsLookup(host, { all: true, verbatim: true }) };
 /** A request that never got a response; a host that turned private is an invalid address. */
 const failedRequest = (error: unknown) => new CanvasRequestError(error instanceof BlockedAddressError ? 'invalid-url' : 'unreachable');
-const maxJsonBytes = 1024 * 1024;
+/**
+ * Bounds one Canvas page in memory (#192). Pages are read one at a time and
+ * assignments carry their full description HTML, so a legitimate 100-row page
+ * can pass 1 MiB; 16 MiB stops abuse without failing real course data.
+ */
+export const maxCanvasJsonBytes = 16 * 1024 * 1024;
 
 async function readJsonResponse(response: Response): Promise<unknown> {
   const declaredLength = Number(response.headers.get('content-length') ?? '');
-  if (Number.isFinite(declaredLength) && declaredLength > maxJsonBytes) throw new Error('Canvas response too large');
+  if (Number.isFinite(declaredLength) && declaredLength > maxCanvasJsonBytes) throw new Error('Canvas response too large');
   if (!response.body) throw new Error('Canvas response has no body');
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -53,7 +58,7 @@ async function readJsonResponse(response: Response): Promise<unknown> {
       const { value, done } = await reader.read();
       if (done) break;
       size += value.byteLength;
-      if (size > maxJsonBytes) throw new Error('Canvas response too large');
+      if (size > maxCanvasJsonBytes) throw new Error('Canvas response too large');
       chunks.push(value);
     }
     return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)));
