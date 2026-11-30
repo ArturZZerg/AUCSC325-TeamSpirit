@@ -171,7 +171,7 @@ withDatabase('password recovery with disposable PostgreSQL owners and captured d
     await client().get('/me').set('Authorization', bearer(owner)).expect(200);
     expect(await db.recoveryMail.count({ where: { userId: owner.user.id, kind: 'changed' } })).toBe(0);
   });
-  it('revokes the session of an old-password sign-in already holding the account lock when reset begins', async () => {
+  it('rejects an old-password sign-in whose password check finished before a reset committed (#195)', async () => {
     const owner = await register(), code = await readyCode(owner);
     let entered!: () => void, release!: () => void;
     const verified = new Promise<void>(resolve => { entered = resolve; }), pause = new Promise<void>(resolve => { release = resolve; });
@@ -179,14 +179,14 @@ withDatabase('password recovery with disposable PostgreSQL owners and captured d
     const spy = jest.spyOn(passwords, 'verifyPassword').mockImplementation(async (...args) => {
       const valid = await verify(...args); entered(); await pause; return valid;
     });
+    // scrypt no longer runs under the User lock, so the reset completes while the sign-in is paused.
     const signingIn = auth.login({ email: owner.user.email, password: oldPassword }); await verified;
-    const resetting = redeem(owner.user.email, code);
+    const failed = expect(signingIn).rejects.toMatchObject({ status: 401 });
     try {
-      await waitForAccountLock();
-      release(); const [session] = await Promise.all([signingIn, resetting]);
-      await client().get('/me').set('Authorization', `Bearer ${sessionSchema.parse(session).accessToken}`).expect(401);
+      await redeem(owner.user.email, code);
+      release(); await failed;
       expect(await db.session.count({ where: { userId: owner.user.id, revokedAt: null } })).toBe(0);
-    } finally { release(); spy.mockRestore(); await Promise.allSettled([signingIn, resetting]); }
+    } finally { release(); spy.mockRestore(); await Promise.allSettled([signingIn]); }
   });
   it('rejects old-password sign-in waiting behind a reset and accepts the newly saved password', async () => {
     const owner = await register(), code = await readyCode(owner);
