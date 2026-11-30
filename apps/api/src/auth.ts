@@ -12,6 +12,7 @@ import { AuthRateService } from './auth-rate';
 import { requestSource, type SourceRequest } from './request-source';
 
 const SESSION_MS = 30 * 24 * 60 * 60 * 1000;
+const EMAIL_VERIFICATION_EXPIRY_MINUTES = 15 as const;
 // Keep the unknown-account login path on the same password-hashing work factor
 // as a real account. This value is deliberately not a usable account password.
 const DUMMY_PASSWORD_HASH = 'scrypt:BwcHBwcHBwcHBwcHBwcHBw==:JlNGzJItSXKphyiooysJYeVqtkCaJ5UDgc0mNEuAqV0hV05TnSVO0wKP/2uR0XLAEK0s4W1FeMHZ5a2mXZ6fnQ==';
@@ -22,6 +23,9 @@ export class AuthService {
   constructor(private readonly prisma: PrismaService, private readonly verification: EmailVerificationService,
     @Inject(REGISTRATION_CONFIG) private readonly registration: RegistrationConfig, private readonly rates: AuthRateService) {}
   capability() { return { registration: this.registration.mode, verificationAvailable: this.verification.available() }; }
+  private verificationResponse(codeRequested: boolean) {
+    return { verificationRequired: true as const, codeRequested, expiresInMinutes: EMAIL_VERIFICATION_EXPIRY_MINUTES };
+  }
   private async issue(tx: Prisma.TransactionClient, user: { id:string; email:string; displayName:string; timeZone:string; createdAt:Date }) { const token = randomBytes(32).toString('base64url'); const expiresAt = new Date(Date.now() + SESSION_MS); await tx.session.create({ data: { userId:user.id, tokenHash:createHash('sha256').update(token).digest('hex'), expiresAt } }); return { accessToken:token, expiresAt:toIso(expiresAt), user:userSchema.parse({id:user.id,email:user.email,displayName:user.displayName,timeZone:user.timeZone,createdAt:toIso(user.createdAt)}) }; }
   async register(input: z.infer<typeof registerRequestSchema>, source = 'unknown') {
     if (this.registration.mode === 'closed') throw new ServiceUnavailableException('New accounts are currently unavailable. Existing users can sign in.');
@@ -33,7 +37,7 @@ export class AuthService {
         const user = await tx.user.create({ data:{ email:input.email.trim().toLowerCase(), passwordHash, displayName:input.displayName, timeZone:input.timeZone, notificationPreference:{create:{}} } });
         if (quota) {
           if (quota.recipientAllowed) await this.verification.enqueue(tx, user);
-          return { verificationRequired: true as const, codeRequested: quota.recipientAllowed, expiresInMinutes: 15 as const };
+          return this.verificationResponse(quota.recipientAllowed);
         }
         return this.issue(tx, user);
       });
@@ -42,7 +46,7 @@ export class AuthService {
         if (this.registration.mode === 'verified') {
           // Do not disclose that the address is registered. The response must
           // match a new verified signup, but never create a second identity.
-          return { verificationRequired: true as const, codeRequested: quota?.recipientAllowed ?? false, expiresInMinutes: 15 as const };
+          return this.verificationResponse(quota?.recipientAllowed ?? false);
         }
         throw new ConflictException('Email already registered');
       }
@@ -72,7 +76,7 @@ export class AuthService {
       // A separate phase avoids nested transactions with small production pools.
       // It rechecks password/ownership under User lock before queuing any mail.
       const codeRequested = await this.verification.requestCode({ email, password: input.password }, source);
-      return { verificationRequired: true as const, codeRequested, expiresInMinutes: 15 as const };
+      return this.verificationResponse(codeRequested);
     }
     return result;
   }

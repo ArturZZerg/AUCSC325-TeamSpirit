@@ -109,7 +109,9 @@ import { PrismaService } from '../src/prisma.service';
   });
   it('does not overwrite a pre-registered password or verify an unsolicited code without it', async () => {
     const user = await seed(), originalHash = user.passwordHash, code = await readyCode(user);
+    const sentBeforeDuplicate = send.mock.calls.length;
     await signup(user.email).expect(201, { verificationRequired: true, codeRequested: true, expiresInMinutes: 15 });
+    expect(send).toHaveBeenCalledTimes(sentBeforeDuplicate);
     await expect(confirm(user.email, code, 'mailbox-owner-other-password')).rejects.toMatchObject({ status: 400 });
     await client().post('/auth/verification/confirm').send({ email: user.email, code }).expect(400);
     const saved = await db.user.findUniqueOrThrow({ where: { id: user.id } }); expect(saved.passwordHash).toBe(originalHash); expect(saved.emailVerifiedAt).toBeNull();
