@@ -288,8 +288,10 @@ databaseSuite('core planning correctness with PostgreSQL', () => {
     const task = await client().get(`/tasks/${id}`).set('Authorization', token).expect(200);
     expect(task.body.completedAt).toBe(closed.body.completedAt); expect(await reminderRows(id)).toEqual([]);
   });
-  it('preserves future reminder intent when completing or undoing a recurring occurrence', async () => {
-    const id = await createTask({ reminder: reminderConfig, scheduled: { kind: 'date', date }, recurrence: { frequency: 'daily' } });
+  it('preserves future reminder intent when completing or undoing a legacy recurring occurrence', async () => {
+    // New repeating tasks can't have reminders (#184); seed one saved before that rule.
+    const id = await createTask({ reminder: reminderConfig, scheduled: { kind: 'date', date } });
+    await db.personalTask.update({ where: { id }, data: { recurrence: { frequency: 'daily', interval: 1 } } });
     const original = await reminderRows(id);
     await complete(id, true, date).expect(201); await complete(id, false, date).expect(201);
     expect(await reminderRows(id)).toEqual(original);
