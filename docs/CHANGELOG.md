@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Canvas sync (#193): when Canvas was read but saving failed, the attempt is now
+  recorded, so the background sync stops refetching that account every 5
+  minutes, and a manual sync answers with a readable error instead of a server
+  error. Syncs write only new or changed coursework, which keeps large accounts
+  within the save time limit. The background sync handles four accounts at a
+  time, up to 120 per 5-minute pass, instead of 20 one after another.
+
 - Event reads (#185): GET /events with a date range, GET /today and GET
   /snapshot now ask the database only for events near the requested days instead
   of loading every campus event (about 5,900) and filtering in memory. A new

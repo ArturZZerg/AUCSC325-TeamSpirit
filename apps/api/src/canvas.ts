@@ -1,5 +1,6 @@
 import { BadRequestException, Body, ConflictException, Controller, Delete, ForbiddenException, Get, HttpCode, HttpException, Injectable, Post, ServiceUnavailableException, UseGuards } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { canvasConnectionStatusSchema, canvasSyncResultSchema, canvasTokenConnectSchema, type CanvasTokenConnect } from '@campusflow/contracts';
 import { AuthGuard, CurrentUser, RequestUser, ZodPipe } from './common';
@@ -38,6 +39,8 @@ const failures: Record<CanvasFailure, string> = {
   unreachable: 'Canvas couldn’t be reached. Try again in a moment.',
   'invalid-response': 'Canvas returned data CampusFlow couldn’t read. Try again later.',
 };
+/** Canvas was read, but saving it failed (for example, the write timed out). */
+const saveFailure = 'CampusFlow couldn’t save your Canvas data. It will try again later, or tap Sync now.';
 const liveTimeoutMs = 25000;
 /**
  * Per-account limits on live Canvas work a student starts (connect and "Sync now").
@@ -200,13 +203,22 @@ export class CanvasService {
       if (kind === 'unauthorized') throw new ConflictException(failures[kind]);
       throw new ServiceUnavailableException(failures[kind]);
     }
-    const result = await this.prisma.$transaction(async tx => {
-      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext('canvas'), hashtext(${user.id}))::text`;
-      const current = await tx.canvasConnection.findUnique({ where: { userId: user.id } });
-      if (current?.encryptedAccessToken !== connection.encryptedAccessToken) return null;
-      return this.persist(tx, user.id, canvasSource, batch, startedAt,
-        window && batch.coursework?.planner && batch.calendar?.complete ? { from: window.from, through: window.through } : undefined);
-    }, { timeout: 30000, maxWait: 10000, isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
+    let result;
+    try {
+      result = await this.prisma.$transaction(async tx => {
+        await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext('canvas'), hashtext(${user.id}))::text`;
+        const current = await tx.canvasConnection.findUnique({ where: { userId: user.id } });
+        if (current?.encryptedAccessToken !== connection.encryptedAccessToken) return null;
+        return this.persist(tx, user.id, canvasSource, batch, startedAt,
+          window && batch.coursework?.planner && batch.calendar?.complete ? { from: window.from, through: window.through } : undefined);
+      }, { timeout: 30000, maxWait: 10000, isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
+    } catch {
+      // The rollback also undid the attempt. Record it, or the background worker
+      // would refetch this account from Canvas on every tick (#193).
+      await this.prisma.canvasConnection.updateMany({ where: { userId: user.id, encryptedAccessToken: connection.encryptedAccessToken },
+        data: { lastSyncAttemptAt: startedAt, lastError: saveFailure } });
+      throw new ServiceUnavailableException(saveFailure);
+    }
     if (!result) throw new ConflictException('Canvas was disconnected or reconnected during the sync. Sync again.');
     return { ...result, eventsUpdated: await this.importCalendar(user.id, batch) };
   }
@@ -269,6 +281,10 @@ export class CanvasService {
   private async persist(tx: Tx, userId: string, source: string, batch: AcademicSnapshot, startedAt: Date,
     coverage?: { from: string; through: string }) {
     await this.reminders.lockAcademicReminders(userId, tx);
+    // Most syncs change little. Writing only new or changed coursework keeps the
+    // transaction short for large accounts (#193); new items go in one insert per course.
+    const stored = new Map((await tx.academicItem.findMany({ where: { userId, source },
+      select: { id: true, externalId: true, courseId: true, title: true, kind: true, due: true, submissionState: true } })).map(row => [row.externalId, row]));
     const courseIds = new Map<string, string>();
     for (const course of batch.courses) {
       const record = await tx.course.upsert({ where: { userId_source_externalId: { userId, source, externalId: course.externalId } },
@@ -283,12 +299,17 @@ export class CanvasService {
         if (merged !== current) await tx.course.update({ where: { id: record.id },
           data: { assessments: merged.assessments as Prisma.InputJsonValue, assessmentGroups: merged.groups as Prisma.InputJsonValue } });
       }
+      const created: Prisma.AcademicItemCreateManyInput[] = [];
       for (const item of batch.academicItems.filter(item => item.courseExternalId === course.externalId)) {
         const { courseExternalId: _courseExternalId, ...fields } = item;
         const data = { ...fields, courseId: record.id, due: item.due ?? Prisma.JsonNull };
-        await tx.academicItem.upsert({ where: { userId_source_externalId: { userId, source, externalId: item.externalId } },
-          create: { userId, source, ...data }, update: data });
+        const current = stored.get(item.externalId);
+        if (!current) { created.push({ userId, source, ...data }); continue; }
+        if (current.courseId === record.id && current.title === item.title && current.kind === item.kind
+          && current.submissionState === item.submissionState && isDeepStrictEqual(current.due ?? null, item.due ?? null)) continue;
+        await tx.academicItem.update({ where: { id: current.id }, data });
       }
+      if (created.length) await tx.academicItem.createMany({ data: created });
       // Reconcile persisted intent, including retained items when a course is
       // explicitly inactivated/reactivated. Absence alone is never a deletion signal.
       const configured = await tx.academicItem.findMany({ where: { userId, courseId: record.id,

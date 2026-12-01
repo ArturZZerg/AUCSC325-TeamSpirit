@@ -5,7 +5,14 @@ import { PrismaService } from '../../prisma.service';
 // Keeps token connections fresh without the student tapping "Sync now"
 // (ADR 019). One API replica is assumed; per-account writes still take the
 // advisory lock, so an overlapping manual sync stays consistent.
-export const canvasSyncPolicy = { tickMs: 5 * 60_000, freshMs: 30 * 60_000, failedRetryMs: 6 * 60 * 60_000, perTick: 20 };
+//
+// Sizing (#193): accounts sync `concurrency` at a time, and a tick stops starting
+// new ones once `budgetMs` has passed, so ticks never pile up. A sync is mostly
+// waiting on Canvas: at a typical ~5 s each, a tick clears `perTick` (120) in about
+// 2.5 minutes, about 720 accounts per 30-minute freshness window. Even if every
+// sync took its full 25 s fetch plus a slow write, a tick still clears ~40, about
+// 240 per window. The old limit was 20 in a row, about 120 per window.
+export const canvasSyncPolicy = { tickMs: 5 * 60_000, freshMs: 30 * 60_000, failedRetryMs: 6 * 60 * 60_000, perTick: 120, concurrency: 4, budgetMs: 5 * 60_000 };
 
 @Injectable()
 export class CanvasSyncWorker implements OnApplicationBootstrap, OnModuleDestroy {
@@ -23,7 +30,7 @@ export class CanvasSyncWorker implements OnApplicationBootstrap, OnModuleDestroy
     this.timer.unref();
   }
 
-  /** Syncs connections whose last attempt is stale; returns how many were attempted. */
+  /** Syncs connections whose last attempt is stale, a few at a time; returns how many were attempted. */
   runOnce(now = new Date()): Promise<number> {
     if (this.stopping || canvasConnectMode() !== 'token') return Promise.resolve(0);
     if (!this.running) this.running = this.process(now).finally(() => { this.running = undefined; });
@@ -41,13 +48,19 @@ export class CanvasSyncWorker implements OnApplicationBootstrap, OnModuleDestroy
       ] },
       select: { userId: true }, orderBy: { lastSyncAttemptAt: { sort: 'asc', nulls: 'first' } }, take: canvasSyncPolicy.perTick,
     });
-    let failures = 0;
-    for (const { userId } of due) {
-      if (this.stopping) break;
-      // Failures are already recorded on the connection; never log account or Canvas details.
-      try { await this.canvas.syncAccount(userId); } catch { failures += 1; }
-    }
-    if (failures) this.logger.warn(`Canvas background sync: ${failures} of ${due.length} accounts did not sync.`);
-    return due.length;
+    const started = Date.now();
+    let next = 0, attempted = 0, failures = 0;
+    const lane = async () => {
+      while (!this.stopping && next < due.length && Date.now() - started < canvasSyncPolicy.budgetMs) {
+        const { userId } = due[next++];
+        attempted += 1;
+        // Failures are already recorded on the connection; never log account or Canvas details.
+        try { await this.canvas.syncAccount(userId); } catch { failures += 1; }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(canvasSyncPolicy.concurrency, due.length) }, lane));
+    if (failures) this.logger.warn(`Canvas background sync: ${failures} of ${attempted} accounts did not sync.`);
+    // Accounts left over are still the most overdue, so the next tick takes them first.
+    return attempted;
   }
 }

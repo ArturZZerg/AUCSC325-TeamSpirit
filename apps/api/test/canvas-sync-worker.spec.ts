@@ -6,6 +6,7 @@ import { AppModule } from '../src/app.module';
 import { canvasSource, fixtureBaseUrl } from '../src/canvas';
 import { CanvasHttpClient } from '../src/integrations/canvas/canvas-http';
 import { CanvasSyncWorker, canvasSyncPolicy } from '../src/integrations/canvas/canvas-sync-worker';
+import type { CanvasService } from '../src/canvas';
 import { sealCanvasToken } from '../src/integrations/canvas/canvas-token';
 import { PrismaService } from '../src/prisma.service';
 
@@ -80,5 +81,57 @@ databaseSuite('Canvas background sync with PostgreSQL (ADR 019)', () => {
     process.env.CANVAS_MODE = 'fixture';
     try { expect(await worker.runOnce(new Date('2030-01-01T00:00:00.000Z'))).toBe(0); }
     finally { process.env.CANVAS_MODE = 'token'; }
+  });
+});
+
+describe('Canvas background sync pacing (#193)', () => {
+  const mode = process.env.CANVAS_MODE;
+  const policy = { ...canvasSyncPolicy };
+  const due = (count: number) => Array.from({ length: count }, (_, index) => ({ userId: `user-${index}` }));
+  const setup = (count: number, sync: (userId: string) => Promise<unknown>) => {
+    const prisma = { canvasConnection: { findMany: jest.fn().mockResolvedValue(due(count)) } };
+    const canvas = { syncAccount: jest.fn(sync) };
+    const worker = new CanvasSyncWorker(prisma as unknown as PrismaService, canvas as unknown as CanvasService);
+    (worker as unknown as { logger: { warn: jest.Mock } }).logger = { warn: jest.fn() };
+    return { prisma, canvas, worker };
+  };
+  beforeEach(() => { process.env.CANVAS_MODE = 'token'; });
+  afterEach(() => {
+    Object.assign(canvasSyncPolicy, policy); jest.restoreAllMocks();
+    if (mode === undefined) delete process.env.CANVAS_MODE; else process.env.CANVAS_MODE = mode;
+  });
+
+  it('syncs every due account, a few at a time, and keeps going past failures', async () => {
+    let running = 0, peak = 0;
+    const { prisma, canvas, worker } = setup(10, async userId => {
+      running += 1; peak = Math.max(peak, running);
+      await new Promise(resolve => setTimeout(resolve, 5));
+      running -= 1;
+      if (userId === 'user-3') throw new Error('Canvas unavailable');
+    });
+    expect(await worker.runOnce(new Date())).toBe(10);
+    expect(canvas.syncAccount.mock.calls.map(([userId]) => userId).sort()).toEqual(due(10).map(row => row.userId).sort());
+    expect(peak).toBe(canvasSyncPolicy.concurrency);
+    expect(prisma.canvasConnection.findMany).toHaveBeenCalledWith(expect.objectContaining({ take: canvasSyncPolicy.perTick }));
+  });
+
+  it('stops starting syncs once the tick’s time is used, leaving the rest for the next tick', async () => {
+    canvasSyncPolicy.concurrency = 1; canvasSyncPolicy.budgetMs = 1000;
+    let clock = 0;
+    jest.spyOn(Date, 'now').mockImplementation(() => clock);
+    // Each sync takes 400 ms of clock: three start (at 0, 400 and 800 ms), the fourth would start at 1200.
+    const { canvas, worker } = setup(10, async () => { clock += 400; });
+    expect(await worker.runOnce(new Date())).toBe(3);
+    expect(canvas.syncAccount).toHaveBeenCalledTimes(3);
+  });
+
+  it('does not start a tick while the previous one is still running', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const { prisma, worker } = setup(1, () => gate);
+    const first = worker.runOnce(new Date()), second = worker.runOnce(new Date());
+    release();
+    expect(await first).toBe(1); expect(await second).toBe(1);
+    expect(prisma.canvasConnection.findMany).toHaveBeenCalledTimes(1);
   });
 });
