@@ -1,0 +1,168 @@
+[
+  {
+    "date": "2026-10-27",
+    "commit": "3d6d4a4",
+    "databaseTests": true,
+    "note": "Baseline: first recorded snapshot, with Stryker added for packages/domain. The failing API tests are all in recovery-db.spec.ts and fail only on a local Windows/Docker run; CI passes them at this commit.",
+    "coverage": [
+      {
+        "workspace": "domain",
+        "passed": true,
+        "tests": 233,
+        "failed": 0,
+        "skipped": 0,
+        "lines": 99.81,
+        "statements": 98.23,
+        "functions": 98.16,
+        "branches": 88.51
+      },
+      {
+        "workspace": "contracts",
+        "passed": true,
+        "tests": 165,
+        "failed": 0,
+        "skipped": 0,
+        "lines": 96.81,
+        "statements": 96.42,
+        "functions": 83.33,
+        "branches": 78.46
+      },
+      {
+        "workspace": "api",
+        "passed": false,
+        "tests": 802,
+        "failed": 16,
+        "skipped": 0,
+        "lines": 96.51,
+        "statements": 92.3,
+        "functions": 93.68,
+        "branches": 83.9
+      },
+      {
+        "workspace": "mobile",
+        "passed": true,
+        "tests": 1452,
+        "failed": 0,
+        "skipped": 0,
+        "lines": 88.95,
+        "statements": 86.95,
+        "functions": 78.98,
+        "branches": 83.18
+      }
+    ],
+    "staticAnalysis": {
+      "errors": 0,
+      "warnings": 0,
+      "complexFunctions": 116,
+      "boundaries": true,
+      "typecheck": true
+    },
+    "audit": {
+      "production": {
+        "critical": 0,
+        "high": 7,
+        "moderate": 5,
+        "low": 0
+      },
+      "all": {
+        "critical": 0,
+        "high": 7,
+        "moderate": 7,
+        "low": 0
+      }
+    },
+    "mutation": {
+      "scope": "packages/domain",
+      "mutants": 1420,
+      "killed": 1118,
+      "timeout": 2,
+      "survived": 279,
+      "noCoverage": 21,
+      "score": 78.9,
+      "coveredScore": 80.1
+    }
+  },
+  {
+    "date": "2026-11-30",
+    "commit": "618aff0",
+    "databaseTests": true,
+    "note": "Issue #251: tests strengthened on test/issue-251-strengthen-tests (based on main 618aff0). Main measured earlier today: domain mutation 79.4%, branches contracts 80.82 / API 84.75 / mobile 82.24, mobile functions 78.78.",
+    "coverage": [
+      {
+        "workspace": "domain",
+        "passed": true,
+        "tests": 313,
+        "failed": 0,
+        "skipped": 0,
+        "lines": 99.82,
+        "statements": 98.77,
+        "functions": 98.23,
+        "branches": 92.51
+      },
+      {
+        "workspace": "contracts",
+        "passed": true,
+        "tests": 240,
+        "failed": 0,
+        "skipped": 0,
+        "lines": 99.27,
+        "statements": 98.69,
+        "functions": 92,
+        "branches": 94.52
+      },
+      {
+        "workspace": "api",
+        "passed": true,
+        "tests": 1024,
+        "failed": 0,
+        "skipped": 0,
+        "lines": 97.11,
+        "statements": 93.89,
+        "functions": 94.34,
+        "branches": 88.91
+      },
+      {
+        "workspace": "mobile",
+        "passed": true,
+        "tests": 1674,
+        "failed": 0,
+        "skipped": 0,
+        "lines": 93.2,
+        "statements": 91.54,
+        "functions": 86.46,
+        "branches": 86.22
+      }
+    ],
+    "staticAnalysis": {
+      "errors": 0,
+      "warnings": 0,
+      "complexFunctions": 122,
+      "boundaries": true,
+      "typecheck": true
+    },
+    "audit": {
+      "production": {
+        "critical": 0,
+        "high": 13,
+        "moderate": 5,
+        "low": 0
+      },
+      "all": {
+        "critical": 0,
+        "high": 13,
+        "moderate": 16,
+        "low": 0
+      }
+    },
+    "mutation": {
+      "scope": "packages/domain",
+      "mutants": 1472,
+      "killed": 1308,
+      "timeout": 2,
+      "survived": 150,
+      "noCoverage": 12,
+      "score": 89,
+      "coveredScore": 89.7
+    }
+  }
+]

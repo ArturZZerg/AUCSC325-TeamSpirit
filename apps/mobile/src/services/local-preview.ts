@@ -149,7 +149,7 @@ export async function localPreviewRequest(path: string, init: RequestInit, sessi
     if (method === 'DELETE') { task.checklist = task.checklist?.filter(row => row !== step); return task; }
   }
   if (method === 'POST' && route === '/goals') {
-    const goal = { id: id(++sequence), category: 'health' as const, reminder: null, pausedAt: null, snoozedUntil: null,
+    const goal = { id: id(++sequence), category: 'health' as const, reminder: null, pausedAt: null, pauses: [], snoozedUntil: null,
       createdAt: now, updatedAt: now, ...createGoalSchema.parse(body) };
     data.goals.push(goal); return goal;
   }

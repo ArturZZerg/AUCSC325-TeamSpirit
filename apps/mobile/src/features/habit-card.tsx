@@ -27,13 +27,14 @@ export function HabitCard({ goal, disabled, pending, expanded, onToggleExpanded,
   const { date } = useTodayClock(goal.timeZone);
   const history = useGoalHistory(goal.id);
   const since = localDateAt(goal.createdAt, goal.timeZone);
-  // While paused, days from the pause on are neutral rather than missed (#246).
+  // Days in the current pause (#246) and in ended pauses (#247, ADR 030) are neutral rather than missed.
   const pausedFrom = goal.pausedAt ? localDateAt(goal.pausedAt, goal.timeZone) : undefined;
+  const pauses = goal.pauses ?? [];
   // Streak walks can cover months of goal-local days; recompute only when inputs change.
   const { progress, streak, days } = useMemo(() => history.data === undefined ? { progress: undefined, streak: undefined, days: undefined } : {
-    progress: weeklyGoalProgress(goal, history.data, date), streak: goalStreak({ ...goal, pausedFrom }, history.data, date, since),
-    days: goalRecentDays({ ...goal, pausedFrom }, history.data, date, since),
-  }, [goal, history.data, date, since, pausedFrom]);
+    progress: weeklyGoalProgress(goal, history.data, date), streak: goalStreak({ ...goal, pausedFrom, pauses }, history.data, date, since),
+    days: goalRecentDays({ ...goal, pausedFrom, pauses }, history.data, date, since),
+  }, [goal, history.data, date, since, pausedFrom, pauses]);
   const completion = history.data?.find(row => row.occurrenceKey === date);
   const onDay = goal.schedule.kind === 'weeklyTarget' || goalOccursOn({ id: goal.id, title: goal.title, schedule: goal.schedule, timeZone: goal.timeZone }, date);
   const canComplete = history.data !== undefined && !goal.pausedAt && onDay && !completion;

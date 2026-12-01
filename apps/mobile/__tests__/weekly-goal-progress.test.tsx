@@ -62,3 +62,11 @@ it('shows paused days as paused and keeps the streak while a daily goal is pause
   expect(screen.queryByLabelText(/: missed$/)).toBeNull();
   expect(screen.getByLabelText('Current streak 4 days, best 4')).toBeOnTheScreen();
 });
+it('keeps ended pauses neutral after the goal is resumed (#247)', () => {
+  jest.mocked(useGoals).mockReturnValue({ data: [{ ...goal, schedule: { kind: 'daily' }, createdAt: '2025-03-01T20:00:00Z', pausedAt: null,
+    pauses: [{ from: '2025-03-06', through: '2025-03-08' }] }], isLoading: false } as ReturnType<typeof useGoals>);
+  history(['2025-03-03', '2025-03-04', '2025-03-05']); render(<Wellness/>);
+  for (const day of ['Thu 2025-03-06', 'Fri 2025-03-07', 'Sat 2025-03-08']) expect(screen.getByLabelText(`${day}: paused`)).toBeOnTheScreen();
+  expect(screen.queryByLabelText(/: missed$/)).toBeNull();
+  expect(screen.getByLabelText('Current streak 3 days, best 3')).toBeOnTheScreen();
+});

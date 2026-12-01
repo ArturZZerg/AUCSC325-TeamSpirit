@@ -16,3 +16,5 @@ artifacts/
 .codex/
 .claude/
 .cursor/
+.stryker-tmp/
+reports/
