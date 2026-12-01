@@ -4,13 +4,14 @@ import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { ReminderService } from '../src/data';
 import { PrismaService } from '../src/prisma.service';
+import { storedEventBounds } from '../src/integrations/events/event-query';
 const databaseSuite = process.env.DATABASE_URL ? describe : describe.skip;
 databaseSuite('saved event reminder lifecycle with PostgreSQL (ToR 11, 13, 19)', () => {
   let app: INestApplication; let db: PrismaService; let token: string; let otherToken: string; let userId: string; let otherId: string;
   const marker = `event-reminders-${Date.now()}-${Math.random().toString(16).slice(2)}`;
   const reminder = { kind: 'instant', at: '2030-03-08T18:00:00Z' }; const next = { kind: 'instant', at: '2030-03-09T18:00:00Z' };
   const client = () => request(app.getHttpServer());
-  const event = async (scope = 'public') => (await db.event.create({ data: { title: 'Event', source: marker, sourceScope: scope, externalId: Math.random().toString(16), timing: { kind: 'allDay', startDate: '2030-03-08', endDateExclusive: '2030-03-09' }, sortAt: new Date('2030-03-08') } })).id;
+  const event = async (scope = 'public') => (await db.event.create({ data: { title: 'Event', source: marker, sourceScope: scope, externalId: Math.random().toString(16), timing: { kind: 'allDay', startDate: '2030-03-08', endDateExclusive: '2030-03-09' }, ...storedEventBounds({ kind: 'allDay', startDate: '2030-03-08', endDateExclusive: '2030-03-09' }) } })).id;
   const save = (id: string, body: Record<string, unknown> = { includedInPlan: true, reminder }, auth = token) => client().put(`/events/${id}/saved`).set('Authorization', auth).send(body);
   const patch = (id: string, body: Record<string, unknown>, auth = token) => client().patch(`/events/${id}/saved`).set('Authorization', auth).send(body);
   const unsave = (id: string, auth = token) => client().delete(`/events/${id}/saved`).set('Authorization', auth);

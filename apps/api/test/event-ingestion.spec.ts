@@ -8,6 +8,7 @@ import { EventSyncService } from '../src/integrations/events/event-sync.service'
 import { IcsEventProvider } from '../src/integrations/events/ics-event-provider';
 import { EventProvider } from '../src/integrations/events/event-provider';
 import { coverage, calendar, vevent } from './fixtures/campus-calendar';
+import { storedEventBounds } from '../src/integrations/events/event-query';
 
 const databaseSuite = process.env.DATABASE_URL ? describe : describe.skip;
 databaseSuite('campus event ingestion and API with PostgreSQL', () => {
@@ -111,7 +112,7 @@ databaseSuite('campus event ingestion and API with PostgreSQL', () => {
     await sync.sync(source, provider(calendar(vevent('DTSTART:20260308T160000Z', 'saved'), vevent('DTSTART:20260309T160000Z', 'gone'))), coverage);
     const saved = await db.event.findFirstOrThrow({ where: { ...source, externalId: '["saved"]' } });
     await db.savedEvent.create({ data: { eventId: saved.id, userId } });
-    const outside = await db.event.create({ data: { ...source, externalId: 'outside', title: 'Outside', timing: { kind: 'timed', startsAt: '2026-05-01T12:00:00Z', endsAt: null }, sortAt: new Date('2026-05-01') } });
+    const outside = await db.event.create({ data: { ...source, externalId: 'outside', title: 'Outside', timing: { kind: 'timed', startsAt: '2026-05-01T12:00:00Z', endsAt: null }, ...storedEventBounds({ kind: 'timed', startsAt: '2026-05-01T12:00:00Z', endsAt: null }) } });
     expect(await sync.sync(source, provider(calendar()), coverage)).toMatchObject({ status: 'complete', removed: 1, retainedSaved: 1 });
     expect((await db.event.findMany({ where: source })).map(e => e.id).sort()).toEqual([saved.id, outside.id].sort());
     expect(await db.savedEvent.count({ where: { eventId: saved.id } })).toBe(1);
@@ -170,7 +171,7 @@ databaseSuite('campus event ingestion and API with PostgreSQL', () => {
   it.each(['from=2026-02-30', 'from=2026-02-30T12%3A00%3A00Z', 'from=bad', 'from=2026-03-10&through=2026-03-08', 'from=2026-03-08&through=2026-03-08', 'from=2026-03-08&from=2026-03-09', 'unknown=true', 'category=x&category=y'])('rejects invalid query %s', async query => {
     await list(`?${query}`).expect(400);
   });
-  it('uses actual overlap and local DST boundaries rather than sortAt, preserving saved/category state', async () => {
+  it('uses actual overlap and local DST boundaries within the stored window, preserving saved/category state', async () => {
     const fixtures = [
       ['before', { kind: 'timed', startsAt: '2026-03-07T23:00:00Z', endsAt: '2026-03-08T08:00:00Z' }],
       ['spans', { kind: 'timed', startsAt: '2026-03-01T00:00:00Z', endsAt: '2026-03-20T00:00:00Z' }],
@@ -181,7 +182,7 @@ databaseSuite('campus event ingestion and API with PostgreSQL', () => {
       ['point', { kind: 'timed', startsAt: '2026-03-08T07:00:00Z', endsAt: null }],
     ] as const;
     for (const [externalId, timing] of fixtures) await db.event.create({ data: { ...source, externalId, title: externalId,
-      category: 'campus', timing: timing as Prisma.InputJsonValue, sortAt: new Date('2026-03-08T12:00:00Z') } });
+      category: 'campus', timing: timing as Prisma.InputJsonValue, ...storedEventBounds(timing) } });
     const saved = await db.event.findFirstOrThrow({ where: { ...source, externalId: 'before' } });
     await db.savedEvent.create({ data: { eventId: saved.id, userId, includedInPlan: true } });
     const response = await list('?from=2026-03-08&through=2026-03-09&category=campus').expect(200);

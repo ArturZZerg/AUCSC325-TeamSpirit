@@ -1,8 +1,9 @@
 import { Controller, Get, Injectable, Query, UseGuards } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
-import { addCalendarDays, composeToday, localDateAt, sourceAvailabilityAt, type TodayInput } from '@campusflow/domain';
+import { addCalendarDays, composeToday, dayBounds, localDateAt, sourceAvailabilityAt, type TodayInput } from '@campusflow/domain';
 import { manualAcademicSource, offlineSnapshotSchema, todayQuerySchema, todayResponseSchema, type OfflineSnapshot } from '@campusflow/contracts';
 import { AuthGuard, CurrentUser, RequestUser, ZodPipe, toIso } from './common';
+import { storedEventWindow } from './integrations/events/event-query';
 import { PrismaService } from './prisma.service';
 import { goalPausesInclude, pauseDto } from './data';
 
@@ -59,7 +60,9 @@ export class TodayService {
     // old entity records with new completion rows inside one snapshot.
     return this.prisma.$transaction(async tx => {
       const capturedAt = new Date().toISOString();
-      const from = date ?? localDateAt(capturedAt, user.timeZone);
+      const from = date ?? localDateAt(capturedAt, user.timeZone), through = addCalendarDays(from, 7);
+      // Events only appear on the day they overlap, so load just the covered days (#185).
+      const eventWindow = { from: dayBounds(from, user.timeZone).start, through: dayBounds(through, user.timeZone).end };
       const visibility = { OR: [{ sourceScope: 'public' }, { sourceScope: `user:${user.id}` }] };
       const [tasks, taskCompletions, courses, academics, goals, completions, events, saved, canvas] = await Promise.all([
         tx.personalTask.findMany({ where: { userId: user.id } }),
@@ -68,7 +71,7 @@ export class TodayService {
         tx.academicItem.findMany({ where: { userId: user.id } }),
         tx.goal.findMany({ where: { userId: user.id }, include: goalPausesInclude }),
         tx.goalCompletion.findMany({ where: { userId: user.id, goal: { userId: user.id } } }),
-        tx.event.findMany({ where: visibility }),
+        tx.event.findMany({ where: { ...visibility, ...storedEventWindow(eventWindow) } }),
         tx.savedEvent.findMany({ where: { userId: user.id, event: visibility } }),
         tx.canvasConnection.findUnique({ where: { userId: user.id } }),
       ]);
@@ -77,11 +80,12 @@ export class TodayService {
         availability: canvas.lastError ? 'unavailable' : canvas.lastSuccessfulSyncAt ? 'available' : 'stale',
         coveredFrom: canvas.coveredFrom ?? null, coveredThrough: canvas.coveredThrough ?? null,
       } : { lastSuccessfulSyncAt: null, availability: 'notConnected', coveredFrom: null, coveredThrough: null };
-      // Currently load all persisted records, including overdue work and future
-      // deadlines. Advertise only an eight-day plan window; each day also has its
-      // seven-day upcoming data. Source coverage is independent of this window.
+      // Load all persisted personal and academic records, including overdue work and
+      // future deadlines, but only events overlapping the window. Advertise an
+      // eight-day plan window; each day also has its seven-day upcoming data.
+      // Source coverage is independent of this window.
       return offlineSnapshotSchema.parse({ accountId: user.id, capturedAt, timeZone: user.timeZone,
-        coverage: { from, through: addCalendarDays(from, 7), includesOverdue: true, basis: 'persisted' },
+        coverage: { from, through, includesOverdue: true, basis: 'persisted' },
         sourceStatus: { ...sourceStatus, availability: sourceAvailabilityAt(sourceStatus, capturedAt) },
         courses,
         academicItems: academics.map(item => ({ ...item, updatedAt: toIso(item.updatedAt) })),
