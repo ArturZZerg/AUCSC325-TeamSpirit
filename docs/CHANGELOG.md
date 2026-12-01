@@ -9,6 +9,12 @@
   within the save time limit. The background sync handles four accounts at a
   time, up to 120 per 5-minute pass, instead of 20 one after another.
 
+- Event reads (#185): GET /events with a date range, GET /today and GET
+  /snapshot now ask the database only for events near the requested days instead
+  of loading every campus event (about 5,900) and filtering in memory. A new
+  stored end time keeps multi-day events that started earlier. The snapshot's
+  events now cover only its eight days, as its coverage already said.
+
 - Goals (#247, ADR 030): resuming a goal now remembers the pause. Paused days
   stay neutral in the streak and the 7-day strip after resume instead of
   turning into missed days. Goals carry their ended pauses (`pauses`), which

@@ -8,6 +8,7 @@ import { AppModule } from '../src/app.module';
 import { PrismaService } from '../src/prisma.service';
 import { ReminderService } from '../src/data';
 import { snapshotToDomainInput } from '../src/today';
+import { storedEventBounds } from '../src/integrations/events/event-query';
 
 const databaseSuite = process.env.DATABASE_URL ? describe : describe.skip;
 
@@ -172,7 +173,7 @@ databaseSuite('core planning correctness with PostgreSQL', () => {
 
   it('filters Today events, preserves visibility/order, and supplies complete scoped snapshots', async () => {
     const event = (externalId: string, timing: Prisma.InputJsonValue, sourceScope = 'public') => db.event.create({ data: {
-      source: marker, sourceScope, externalId, title: externalId, timing, sortAt: new Date('2026-03-08T00:00:00Z'),
+      source: marker, sourceScope, externalId, title: externalId, timing, ...storedEventBounds(timing as Parameters<typeof storedEventBounds>[0]),
     } });
     const ended = await event('ended', { kind: 'timed', startsAt: '2026-03-08T06:00:00Z', endsAt: '2026-03-08T07:00:00Z' });
     const tomorrow = await event('tomorrow', { kind: 'timed', startsAt: '2026-03-09T06:00:00Z', endsAt: null });
@@ -297,9 +298,29 @@ databaseSuite('core planning correctness with PostgreSQL', () => {
     expect(await reminderRows(id)).toEqual(original);
   });
 
+  it('loads only events overlapping the snapshot window, including long ones that began earlier (#185)', async () => {
+    const event = (externalId: string, timing: Parameters<typeof storedEventBounds>[0]) => db.event.create({ data: {
+      source: marker, externalId, title: externalId, timing, ...storedEventBounds(timing) } });
+    const term = await event('window-term', { kind: 'allDay', startDate: '2026-01-05', endDateExclusive: '2026-04-30' });
+    // 23:30 on the last covered local day (2026-03-15 in Edmonton).
+    const lastDay = await event('window-last-day', { kind: 'timed', startsAt: '2026-03-16T05:30:00Z', endsAt: null });
+    const past = await event('window-past', { kind: 'allDay', startDate: '2026-02-01', endDateExclusive: '2026-02-02' });
+    const far = await event('window-far', { kind: 'timed', startsAt: '2026-04-20T18:00:00Z', endsAt: '2026-04-20T19:00:00Z' });
+    const snapshot = offlineSnapshotSchema.parse((await client().get(`/snapshot?date=${date}`).set('Authorization', token).expect(200)).body);
+    const ids = snapshot.events.map(row => row.id);
+    expect(ids).toEqual(expect.arrayContaining([term.id, lastDay.id]));
+    expect(ids).not.toContain(past.id);
+    expect(ids).not.toContain(far.id);
+    const lastCoveredDay = composeToday(snapshotToDomainInput(snapshot, snapshot.coverage.through, '2026-03-15T12:00:00Z'));
+    expect(lastCoveredDay.campusEvents.map(row => row.id)).toEqual(expect.arrayContaining([term.id, lastDay.id]));
+    const today = await client().get(`/today?date=${date}`).set('Authorization', token).expect(200);
+    expect(today.body.campusEvents.map((row: { id: string }) => row.id)).toContain(term.id);
+    await db.event.deleteMany({ where: { id: { in: [term.id, lastDay.id, past.id, far.id] } } });
+  });
+
   it('uses the full historical 25-hour fall day in the API event response', async () => {
     const make = (externalId: string, startsAt: string) => db.event.create({ data: {
-      source: marker, externalId, title: externalId, sortAt: new Date(startsAt),
+      source: marker, externalId, title: externalId, ...storedEventBounds({ kind: 'timed', startsAt, endsAt: null }),
       timing: { kind: 'timed', startsAt, endsAt: null },
     } });
     const early = await make('fall-early', '2025-11-02T07:30:00Z');

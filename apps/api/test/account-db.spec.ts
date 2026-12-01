@@ -13,6 +13,7 @@ import { PrismaService } from '../src/prisma.service';
 import { EventSyncService } from '../src/integrations/events/event-sync.service';
 import { IcsEventProvider } from '../src/integrations/events/ics-event-provider';
 import { coverage, calendar, vevent } from './fixtures/campus-calendar';
+import { storedEventBounds } from '../src/integrations/events/event-query';
 
 const databaseSuite = process.env.DATABASE_URL ? describe : describe.skip;
 databaseSuite('Account export and erasure with disposable PostgreSQL accounts', () => {
@@ -50,14 +51,14 @@ databaseSuite('Account export and erasure with disposable PostgreSQL accounts', 
     await db.canvasConnection.create({ data: { userId, baseUrl: 'https://canvas.example.test', encryptedAccessToken: 'hidden-access',
       encryptedRefreshToken: 'hidden-refresh', oauthStateHash: 'hidden-state', syncLeaseUntil: new Date(), lastError: 'hidden-provider-error' } });
     const event = await db.event.create({ data: { source, sourceScope: `user:${userId}`, externalId: randomUUID(), title: 'Private event',
-      timing: { kind: 'allDay', startDate: '2025-03-09', endDateExclusive: '2025-03-10' }, sortAt: new Date('2025-03-09') } });
+      timing: { kind: 'allDay', startDate: '2025-03-09', endDateExclusive: '2025-03-10' }, ...storedEventBounds({ kind: 'allDay', startDate: '2025-03-09', endDateExclusive: '2025-03-10' }) } });
     await db.savedEvent.create({ data: { userId, eventId: event.id, includedInPlan: true } });
     await db.reminder.create({ data: { userId, targetKind: 'personalTask', targetId: task.id, personalTaskId: task.id, fireAt: new Date('2030-03-09') } });
     return { task, event };
   }
   it('exports the complete saved graph with explicit public fields, no credentials and no unrelated events', async () => {
     const user = await register(), other = await register(); await seed(user.user.id); await seed(other.user.id);
-    const publicEvent = await db.event.create({ data: { source, externalId: randomUUID(), title: 'Public event', timing: { kind: 'allDay', startDate: '2025-03-09', endDateExclusive: '2025-03-10' }, sortAt: new Date('2025-03-09') } });
+    const publicEvent = await db.event.create({ data: { source, externalId: randomUUID(), title: 'Public event', timing: { kind: 'allDay', startDate: '2025-03-09', endDateExclusive: '2025-03-10' }, ...storedEventBounds({ kind: 'allDay', startDate: '2025-03-09', endDateExclusive: '2025-03-10' }) } });
     await db.savedEvent.create({ data: { userId: user.user.id, eventId: publicEvent.id } });
     const response = await client().get('/me/export').set('Authorization', bearer(user)).expect(200);
     expect(response.headers['cache-control']).toBe('private, no-store');
@@ -122,7 +123,7 @@ databaseSuite('Account export and erasure with disposable PostgreSQL accounts', 
   it('atomically erases all owned records and tokens while keeping another account and public events', async () => {
     const user = await register(), other = await register(); await seed(user.user.id); const otherData = await seed(other.user.id);
     const otherBefore = await account.export(other.user.id);
-    const publicEvent = await db.event.create({ data: { source, externalId: randomUUID(), title: 'Public event', timing: { kind: 'allDay', startDate: '2025-03-09', endDateExclusive: '2025-03-10' }, sortAt: new Date('2025-03-09') } });
+    const publicEvent = await db.event.create({ data: { source, externalId: randomUUID(), title: 'Public event', timing: { kind: 'allDay', startDate: '2025-03-09', endDateExclusive: '2025-03-10' }, ...storedEventBounds({ kind: 'allDay', startDate: '2025-03-09', endDateExclusive: '2025-03-10' }) } });
     const login = (await client().post('/auth/login').send({ email: user.user.email, password }).expect(201)).body;
     const result = await remove(user).expect(200); expect(result.body).toEqual({ deleted: true });
     expect(result.headers['cache-control']).toBe('private, no-store');

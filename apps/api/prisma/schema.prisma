@@ -422,9 +422,12 @@ model Event {
   location String?
   url String?
   sortAt DateTime
+  /// End bound for range reads: a timed event's end (its start when it has none), an all-day event's exclusive end date at UTC midnight.
+  endAt DateTime
   savedBy SavedEvent[]
   @@unique([source, sourceScope, externalId])
   @@index([sortAt])
+  @@index([endAt])
 }
 model CampusFeedState {
   source String @id
