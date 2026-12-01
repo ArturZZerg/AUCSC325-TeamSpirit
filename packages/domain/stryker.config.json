@@ -1,0 +1,11 @@
+{
+  "$schema": "../../node_modules/@stryker-mutator/core/schema/stryker-schema.json",
+  "testRunner": "jest",
+  "jest": { "projectType": "custom", "configFile": "jest.config.cjs" },
+  "mutate": ["src/**/*.ts", "!src/index.ts", "!src/exercise-library-data.ts", "!src/gym-catalog.ts"],
+  "coverageAnalysis": "perTest",
+  "reporters": ["clear-text", "progress", "json"],
+  "jsonReporter": { "fileName": "reports/mutation/mutation.json" },
+  "tempDirName": ".stryker-tmp",
+  "concurrency": 4
+}
