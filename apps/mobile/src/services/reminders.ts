@@ -31,6 +31,12 @@ export function overviewSchedule(accountId: string, timeZone: string, preference
   }
   return schedule;
 }
+/**
+ * iOS keeps only the 64 soonest pending local notifications and some Android builds fail
+ * past ~500 alarms (#249). Schedule the soonest ones with headroom; later reminders are
+ * picked up by a later reconcile as these fire.
+ */
+export const maxScheduledNotifications = 60;
 export type ReminderContext = { accountId: string; timeZone: string; preferences: NotificationPreferences; isCurrent(): boolean };
 const ownedNotification = (item: Notifications.NotificationRequest) => item.content.data?.campusFlowReminder === true
   || String(item.content.data?.stableId ?? '').startsWith(prefix);
@@ -74,6 +80,9 @@ export function reconcileReminders(reminders: Reminder[], context: ReminderConte
     }).filter(([, fireAt]) => Date.parse(fireAt) > Date.now()));
     const overviews = permission.granted ? overviewSchedule(context.accountId, context.timeZone, preferences, Date.now()) : new Map<string, string>();
     for (const [key, fireAt] of overviews) expected.set(key, fireAt);
+    // Keep the soonest; ties break on the stable key so repeated reconciles keep the same set.
+    const soonest = [...expected].sort(([leftKey, left], [rightKey, right]) => Date.parse(left) - Date.parse(right) || leftKey.localeCompare(rightKey));
+    for (const [key] of soonest.slice(maxScheduledNotifications)) expected.delete(key);
     const isOverview = (key: string) => overviews.has(key);
     const kept = new Set<string>();
     for (const item of scheduled.filter(ownedNotification)) {

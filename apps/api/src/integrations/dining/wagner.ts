@@ -42,7 +42,8 @@ const minutes = (hour: number, minute: number, half: string) => (hour % 12 + (ha
 /**
  * "7:30-9:30am", "11:30-2:15PM", "7:30-9:30", "11:30am - 2:15pm" → minutes from midnight.
  * A trailing am/pm also applies to the start unless that would put the start after the end;
- * without any, hours before 7 (and noon) are afternoon. Null when the label is not a time.
+ * without any, hours before 7 (and noon) are afternoon, and an end that would come before
+ * the start is read as afternoon too ("5-7" is 5–7 pm). Null when the label is not a time.
  */
 export function parseServingTime(label: string): { start: number; end: number } | null {
   const text = clean(label).toLowerCase().replace(/\./g, '').replace(/[–—]/g, '-');
@@ -51,11 +52,15 @@ export function parseServingTime(label: string): { start: number; end: number } 
   const [h1, m1, h2, m2] = [Number(match[1]), Number(match[2] ?? 0), Number(match[4]), Number(match[5] ?? 0)];
   if (h1 < 1 || h1 > 12 || h2 < 1 || h2 > 12 || m1 > 59 || m2 > 59) return null;
   const guess = (hour: number) => hour < 7 || hour === 12 ? 'pm' : 'am';
-  const endHalf = match[6] ?? match[3] ?? guess(h2), end = minutes(h2, m2, endHalf);
+  const bare = !match[3] && !match[6];
+  const endHalf = match[6] ?? match[3] ?? guess(h2);
+  let end = minutes(h2, m2, endHalf);
   let startHalf = match[3] ?? endHalf;
   if (!match[3] && minutes(h1, m1, startHalf) > end) startHalf = startHalf === 'pm' ? 'am' : 'pm';
-  if (!match[3] && !match[6]) startHalf = guess(h1);
+  if (bare) startHalf = guess(h1);
   const start = minutes(h1, m1, startHalf);
+  // Issue #256: an evening range such as "5-7" guesses 7 as morning; keep both ends in the afternoon.
+  if (bare && start >= end && endHalf === 'am') end = minutes(h2, m2, 'pm');
   return start < end ? { start, end } : null;
 }
 

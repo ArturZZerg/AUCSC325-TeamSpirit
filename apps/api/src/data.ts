@@ -1,6 +1,6 @@
 import { eventRange, selectEvents, storedEventWindow, withoutRepeatedListings } from './integrations/events/event-query';
 import { createHash, randomUUID } from 'node:crypto';
-import { assessmentGroupLimit, assessmentLimit, courseAssessmentMax, createAssessmentGroupSchema, createAssessmentSchema, updateAssessmentGroupSchema, updateAssessmentSchema, createCourseSchema, createManualAcademicItemSchema, goalLimit, manualAcademicItemLimit, manualCourseLimit, personalTaskLimit, manualCourseSource, updateCourseSchema, updateManualAcademicItemSchema, manualAcademicSource } from '@campusflow/contracts';
+import { assessmentGroupLimit, assessmentLimit, courseAssessmentMax, createAssessmentGroupSchema, createAssessmentSchema, updateAssessmentGroupSchema, updateAssessmentSchema, createCourseSchema, createManualAcademicItemSchema, goalLimit, goalPauseLimit, manualAcademicItemLimit, manualCourseLimit, personalTaskLimit, manualCourseSource, updateCourseSchema, updateManualAcademicItemSchema, manualAcademicSource } from '@campusflow/contracts';
 import { createTaskTemplateSchema, taskTemplateSchema, updateTaskTemplateSchema } from '@campusflow/contracts';
 import { campusEventSchema } from '@campusflow/contracts';
 import { BadRequestException, Body, ConflictException, Controller, Delete, Get, Injectable, NotFoundException, Param, Patch, Post, Put, Query, UseGuards } from '@nestjs/common';
@@ -11,7 +11,7 @@ import { configureAcademicReminderSchema, academicReminderConfigurationSchema, d
 import { AuthGuard, CurrentUser, RequestUser, ZodPipe, lockAccountForLimit, lockAccountRecords, parseUuid, toIso } from './common';
 import { PrismaService } from './prisma.service';
 import { AssessmentRow, checkGrades, Grades, GroupRow, readGrades, withGroup } from './course-grades';
-import { academicReminderFireAt, goalOccursOn, reminderAfterSnooze, taskOccursOn } from '@campusflow/domain';
+import { academicReminderFireAt, addCalendarDays, goalOccursOn, localDateAt, reminderAfterSnooze, taskOccursOn } from '@campusflow/domain';
 
 const asJson = (value: unknown): Prisma.InputJsonValue => value as Prisma.InputJsonValue;
 /** Account deletion guard plus an exclusive course row lock for read-modify-write edits. */
@@ -25,7 +25,10 @@ async function ownedCourseId(tx: Prisma.TransactionClient, userId: string, cours
 }
 const checklistOf = (task: { checklist?: Prisma.JsonValue }) => z.array(checklistItemSchema).parse(task.checklist ?? []);
 const taskDto = (r:{id:string;title:string;description:string|null;priority:string;category:string;due:Prisma.JsonValue|null;scheduled:Prisma.JsonValue|null;recurrence:Prisma.JsonValue|null;reminder:Prisma.JsonValue|null;estimatedMinutes:number|null;completedAt:Date|null;snoozedUntil:Date|null;mainGoalDate:string|null;createdAt:Date;updatedAt:Date}) => personalTaskSchema.parse({...r,completedAt:r.completedAt?.toISOString()??null,snoozedUntil:r.snoozedUntil?.toISOString()??null,createdAt:toIso(r.createdAt),updatedAt:toIso(r.updatedAt)});
-const goalDto = (r:{id:string;title:string;category:string;schedule:Prisma.JsonValue;timeZone:string;reminder:Prisma.JsonValue|null;pausedAt:Date|null;snoozedUntil:Date|null;createdAt:Date;updatedAt:Date}) => goalSchema.parse({...r,pausedAt:r.pausedAt?.toISOString()??null,snoozedUntil:r.snoozedUntil?.toISOString()??null,createdAt:toIso(r.createdAt),updatedAt:toIso(r.updatedAt)});
+/** Ended pauses, oldest first (ADR 030). */
+export const goalPausesInclude = { pauses: { select: { fromDate: true, throughDate: true }, orderBy: [{ fromDate: 'asc' as const }, { id: 'asc' as const }] } };
+export const pauseDto = (rows: { fromDate: string; throughDate: string }[] | undefined) => (rows ?? []).map(row => ({ from: row.fromDate, through: row.throughDate }));
+const goalDto = (r:{id:string;title:string;category:string;schedule:Prisma.JsonValue;timeZone:string;reminder:Prisma.JsonValue|null;pausedAt:Date|null;snoozedUntil:Date|null;createdAt:Date;updatedAt:Date;pauses?:{fromDate:string;throughDate:string}[]}) => goalSchema.parse({...r,pauses:pauseDto(r.pauses),pausedAt:r.pausedAt?.toISOString()??null,snoozedUntil:r.snoozedUntil?.toISOString()??null,createdAt:toIso(r.createdAt),updatedAt:toIso(r.updatedAt)});
 const eventDto = (r:{id:string;title:string;description:string|null;category:string|null;source:string;externalId:string;timing:Prisma.JsonValue;location:string|null;url:string|null}) => eventSchema.parse(r);
 const isExplicitReminder = (reminder: unknown): reminder is { kind: 'instant'; at: string } => Boolean(reminder && typeof reminder === 'object' && 'kind' in reminder && reminder.kind === 'instant' && 'at' in reminder && typeof reminder.at === 'string');
 // Boundary-validated instants are UTC. Normalize spelling only for hashing,
@@ -566,7 +569,7 @@ const taskTemplateDto = (template: TaskTemplate) => taskTemplateSchema.parse({
 
 @Controller('goals') @UseGuards(AuthGuard) export class GoalsController {
  constructor(private readonly prisma: PrismaService, private readonly reminders: ReminderService) {}
- @Get() async list(@CurrentUser() u:RequestUser){return (await this.prisma.goal.findMany({where:{userId:u.id},orderBy:{updatedAt:'desc'}})).map(goalDto);}
+ @Get() async list(@CurrentUser() u:RequestUser){return (await this.prisma.goal.findMany({where:{userId:u.id},orderBy:{updatedAt:'desc'},include:goalPausesInclude})).map(goalDto);}
  @Post() async create(@CurrentUser() u: RequestUser, @Body(new ZodPipe(createGoalSchema)) b: z.infer<typeof createGoalSchema>) {
    return this.prisma.$transaction(async tx => {
      await lockAccountForLimit(tx, u.id);
@@ -580,7 +583,7 @@ const taskTemplateDto = (template: TaskTemplate) => taskTemplateSchema.parse({
    return this.prisma.$transaction(async tx => {
      await this.lockGoal(tx, u.id, id); await this.owned(u.id, id, tx);
      const data: Prisma.GoalUpdateInput = { ...b, schedule: b.schedule ? asJson(b.schedule) : undefined, reminder: b.reminder === undefined ? undefined : b.reminder === null ? Prisma.JsonNull : asJson(b.reminder) };
-     const goal = await tx.goal.update({ where: { id }, data });
+     const goal = await tx.goal.update({ where: { id }, data, include: goalPausesInclude });
      if (goal.pausedAt || b.reminder !== undefined) await this.reminders.replace(u.id, 'goal', id, goal.pausedAt ? null : b.reminder, tx, goal.snoozedUntil);
      return goalDto(goal);
    });
@@ -613,7 +616,7 @@ const taskTemplateDto = (template: TaskTemplate) => taskTemplateSchema.parse({
  @Post(':id/snooze') async snooze(@CurrentUser() u: RequestUser, @Param('id', new ZodPipe(parseUuid)) id: string, @Body(new ZodPipe(snoozeGoalSchema)) b: z.infer<typeof snoozeGoalSchema>) {
    return this.prisma.$transaction(async tx => {
      await this.lockGoal(tx, u.id, id); const goal = await this.owned(u.id, id, tx); const until = new Date(b.until);
-     const updated = await tx.goal.update({ where: { id }, data: { snoozedUntil: until } });
+     const updated = await tx.goal.update({ where: { id }, data: { snoozedUntil: until }, include: goalPausesInclude });
      await this.reminders.postpone(u.id, 'goal', id, goal.pausedAt ? null : goal.reminder, until, tx);
      return goalDto(updated);
    });
@@ -621,13 +624,22 @@ const taskTemplateDto = (template: TaskTemplate) => taskTemplateSchema.parse({
  @Post(':id/pause') async pause(@CurrentUser() u: RequestUser, @Param('id', new ZodPipe(parseUuid)) id: string, @Body(new ZodPipe(pauseGoalSchema)) b: z.infer<typeof pauseGoalSchema>) {
    return this.prisma.$transaction(async tx => {
      await this.lockGoal(tx, u.id, id); const existing = await this.owned(u.id, id, tx);
-     const goal = await tx.goal.update({ where: { id }, data: { pausedAt: b.paused ? existing.pausedAt ?? new Date() : null } });
+     if (!b.paused && existing.pausedAt) await this.recordPause(tx, u.id, id, existing.pausedAt, existing.timeZone);
+     const goal = await tx.goal.update({ where: { id }, data: { pausedAt: b.paused ? existing.pausedAt ?? new Date() : null }, include: goalPausesInclude });
      // Retain configuration while paused; resume once without replacing intent on retries.
      if (b.paused || existing.pausedAt) await this.reminders.replace(u.id, 'goal', id, b.paused ? null : goal.reminder, tx, goal.snoozedUntil);
      return goalDto(goal);
    });
  }
  @Get(':id/history') async history(@CurrentUser() u:RequestUser,@Param('id',new ZodPipe(parseUuid)) id:string){await this.owned(u.id,id);return (await this.prisma.goalCompletion.findMany({where:{userId:u.id,goalId:id},orderBy:{occurrenceKey:'desc'}})).map(r=>goalCompletionSchema.parse({...r,completedAt:r.completedAt?.toISOString()??null,createdAt:toIso(r.createdAt)}));}
+ /** Stores the ended pause through yesterday; the resume day is active. Keeps the newest goalPauseLimit rows (ADR 030). */
+ private async recordPause(tx: Prisma.TransactionClient, userId: string, goalId: string, pausedAt: Date, timeZone: string): Promise<void> {
+   const fromDate = localDateAt(pausedAt.toISOString(), timeZone), throughDate = addCalendarDays(localDateAt(new Date().toISOString(), timeZone), -1);
+   if (fromDate > throughDate) return;
+   await tx.goalPause.create({ data: { userId, goalId, fromDate, throughDate } });
+   const stale = await tx.goalPause.findMany({ where: { goalId }, orderBy: [{ fromDate: 'desc' }, { id: 'desc' }], skip: goalPauseLimit, select: { id: true } });
+   if (stale.length) await tx.goalPause.deleteMany({ where: { id: { in: stale.map(row => row.id) } } });
+ }
  private async lockGoal(tx: Prisma.TransactionClient, userId: string, id: string): Promise<void> {
    await lockAccountRecords(tx, userId);
    await tx.$queryRaw`SELECT "id" FROM "Goal" WHERE "id" = ${id}::uuid AND "userId" = ${userId}::uuid FOR UPDATE`;
