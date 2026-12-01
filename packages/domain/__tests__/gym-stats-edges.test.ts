@@ -31,6 +31,20 @@ describe('personal records', () => {
     expect(records).toEqual([{ exerciseId: 'bench-press', name: expect.any(String), date: '2026-10-19', weight: 100, reps: 6, oneRepMax: 120, sessions: 2 }]);
   });
 
+  it('keeps the first record when a later equal set has floating-point noise (issue #257)', () => {
+    // 100 × 3 is 110.00000000000001 before rounding; the stored record is 110.
+    const records = personalRecords([
+      workout(at('2026-10-19'), [{ exerciseId: 'bench-press', sets: [{ weight: 100, reps: 3 }] }]),
+      workout(at('2026-10-21'), [{ exerciseId: 'bench-press', sets: [{ weight: 100, reps: 3 }] }]),
+    ], 'kg', 'UTC');
+    expect(records[0]).toMatchObject({ date: '2026-10-19', oneRepMax: 110, sessions: 2 });
+    const beaten = personalRecords([
+      workout(at('2026-10-19'), [{ exerciseId: 'bench-press', sets: [{ weight: 100, reps: 3 }] }]),
+      workout(at('2026-10-23'), [{ exerciseId: 'bench-press', sets: [{ weight: 100, reps: 4 }] }]),
+    ], 'kg', 'UTC');
+    expect(beaten[0]).toMatchObject({ date: '2026-10-23', reps: 4, oneRepMax: 113.3 });
+  });
+
   it('ranks bodyweight work by reps, never over a loaded record, and sorts by sessions then name', () => {
     const records = personalRecords([
       workout(at('2026-10-19'), [{ exerciseId: 'push-up', sets: [{ weight: null, reps: 15 }, { weight: null, reps: 15 }, { weight: null, reps: 12 }] }]),

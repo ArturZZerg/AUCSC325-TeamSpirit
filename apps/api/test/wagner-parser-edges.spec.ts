@@ -11,6 +11,10 @@ describe('Wagner serving times', () => {
     ['11:30-2:15PM', { start: 690, end: 855 }],
     ['11:30am – 2:15pm', { start: 690, end: 855 }],
     ['4:30-6:30', { start: 990, end: 1110 }],
+    // Issue #256: an evening range without am/pm stays in the afternoon.
+    ['5-7', { start: 1020, end: 1140 }],
+    ['6:30-8', { start: 1110, end: 1200 }],
+    ['9-10', { start: 540, end: 600 }],
     ['7:30-9:30', { start: 450, end: 570 }],
     ['12-1:30', { start: 720, end: 810 }],
     ['10:30-12:30 p.m.', { start: 630, end: 750 }],
