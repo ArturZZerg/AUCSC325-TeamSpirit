@@ -33,11 +33,13 @@ export function personalRecords(workouts: readonly LoggedWorkout[], unit: Weight
     if (current) current.sessions++;
     for (const set of entry.sets) {
       const weight = set.weight === null ? null : convertWeight(set.weight, workout.unit, unit);
-      const oneRepMax = estimatedOneRepMax({ weight, reps: set.reps });
+      // Compare at the stored precision (issue #257): floating-point noise must not let an equal set win.
+      const estimate = estimatedOneRepMax({ weight, reps: set.reps });
+      const oneRepMax = estimate === null ? null : round(estimate);
       const better = !current || (oneRepMax !== null ? oneRepMax > (current.oneRepMax ?? 0) : current.oneRepMax === null && set.reps > current.reps);
       if (better) {
         current = { exerciseId: entry.exerciseId, name, date: localDate(workout.endedAt, timeZone).toString(), weight, reps: set.reps,
-          oneRepMax: oneRepMax === null ? null : round(oneRepMax), sessions: current?.sessions ?? 1 };
+          oneRepMax, sessions: current?.sessions ?? 1 };
         records.set(entry.exerciseId, current);
       }
     }
